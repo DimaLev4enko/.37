@@ -24,12 +24,6 @@
   .actions button:hover, .actions .btn:hover { background:#2d2945; border-color:#00ff66; }
   .actions [hidden] { display:none; }
   .pz { border-color:#00ff6655 !important; }
-  .hints { position:absolute; top:12px; left:50%; transform:translateX(-50%); width:min(560px, calc(100% - 32px));
-    background:#14121ff2; border:1px solid #00ff6666; border-radius:10px; padding:4px 16px; z-index:2;
-    box-shadow:0 8px 30px #0008; }
-  .hints p { margin:10px 0; }
-  .hints a, .hints a:visited { color:#00ff66; }
-  .hints[hidden] { display:none; }
   .legend { display:flex; gap:12px; margin-left:auto; font-family:F37R, serif; }
   .legend span::before { content:""; display:inline-block; width:9px; height:9px; border-radius:2px;
     margin-right:5px; background:currentColor; }
@@ -58,7 +52,6 @@
     <button id="copy" type="button">Копіювати формулу</button>
     <a class="btn" href="original.37" download="{TITLE}">Скачати .37</a>
     <a class="btn" id="dlpng" href="formula.png" download="{STEM}.png" hidden>Скачати PNG</a>
-    <button class="pz" id="hintBtn" type="button" hidden>Підказка</button>
     <button class="pz" id="answer" type="button" hidden>Показати відповідь</button>
   </span>
   <span class="legend">
@@ -70,7 +63,6 @@
   <canvas id="c"></canvas>
   <canvas id="mini"></canvas>
   <div class="zoom" id="zoom"></div>
-  <div class="hints" id="hints" hidden></div>
   <div class="hint">колесо - масштаб · тягни мишею · подвійний клік - ближче · 0 - уся формула</div>
 </main>
 <script src="formula.js"></script>
@@ -275,27 +267,10 @@
     copyBtn.textContent = 'Скопійовано ✓';
     setTimeout(() => { copyBtn.textContent = 'Копіювати формулу'; }, 1600);
   });
-  // Режим загадки: підказки по одній і «відповідь». Звуку на сторінці немає -
-  // почути слово можна, лише самому програвши формулу.
+  // Режим загадки: лише «відповідь». Підказок немає - їх дає автор сам, якщо застрягнуть;
+  // звуку на сторінці теж немає - почути можна, лише самому програвши формулу.
   if ({PUZZLE}) {
-    const HINTS = [
-      'Це не просто формула. Це <b>звук</b>. Щоб почути, що там, треба програти формулу.',
-      '<b>audio(sr, hop, λa, β, λf, [...])</b>: частота дискретизації, кадр у семплах, далі масштаби. Кадр n починається на семплі n·hop.',
-      'Кожен <b>osc(s, L, P)</b> - синус з кадру s: гучність e<sup>-L/λa</sup>, частота β·e<sup>P/λf</sup> Гц, між кадрами плавно. Склади всі синуси - і почуєш.',
-    ];
-    const box = document.getElementById('hints');
-    const hintBtn = document.getElementById('hintBtn');
-    let shown = 0;
     document.querySelectorAll('.pz').forEach(b => { b.hidden = false; });
-    hintBtn.textContent = `Підказка (0/${HINTS.length})`;
-    hintBtn.addEventListener('click', () => {
-      if (shown < HINTS.length) shown++;
-      box.innerHTML = HINTS.slice(0, shown).map((h, i) => `<p><b>${i + 1}.</b> ${h}</p>`).join('');
-      box.hidden = false;
-      hintBtn.textContent = `Підказка (${shown}/${HINTS.length})`;
-    });
-    // Клік по підказках (не по посиланню) ховає їх.
-    box.addEventListener('click', e => { if (!e.target.closest('a')) box.hidden = true; });
     document.getElementById('answer').addEventListener('click', () => {
       window.open('https://www.youtube.com/watch?v=dQw4w9WgXcQ', '_blank', 'noopener');
     });
