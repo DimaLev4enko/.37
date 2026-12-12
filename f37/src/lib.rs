@@ -5,6 +5,7 @@ pub mod audio;
 pub mod consts;
 pub mod eval;
 pub mod expr;
+pub mod fonts;
 pub mod header;
 pub mod io;
 pub mod parse;

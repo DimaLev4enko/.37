@@ -13,6 +13,7 @@
 
 pub mod analysis;
 pub mod synth;
+pub mod text;
 
 use crate::consts::ConstCompiler;
 use crate::eval::{EvalError, Value};

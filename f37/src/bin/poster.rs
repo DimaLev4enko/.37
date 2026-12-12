@@ -6,15 +6,14 @@
 
 use f37::expr::{Node, Op, ref_name};
 use f37::typeset::{Bx, COL_DIM, COL_FUNC, COL_REF, Cmd, PALETTE, Typesetter};
+use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "37poster ФАЙЛ.37 [ТЕКА]   (за замовчуванням ФАЙЛ.37-poster/)";
+const USAGE: &str = "37poster ФАЙЛ.37 [ТЕКА]   (за замовчуванням ФАЙЛ.37-poster/)\n37poster ФАЙЛ.37 --png КАРТИНКА.png   (уся формула однією картинкою, якщо не завелика)";
 const BG: [u8; 3] = [11, 10, 20];
 const LINE_GAP: f32 = 0.55;
 
-const FONT_DIRS: [&str; 4] =
-    ["/usr/share/fonts/TTF", "/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/dejavu", "/usr/local/share/fonts/dejavu"];
 
 fn main() {
     if let Err(e) = run() {
@@ -224,6 +223,110 @@ fn sprite(bx: &Bx, ts: &Typesetter, ppe: f32) -> (Canvas, i64, i64) {
     (c, -1, -(oy.round() as i64))
 }
 
+// ---------- статична PNG у повній якості ----------
+
+/// Штамп кружечком (для ліній кореня й дужок).
+fn dot(c: &mut Canvas, x: f32, y: f32, r: f32, col: [u8; 3]) {
+    c.rect(x - r, y - r, x + r, y + r, col, 0.6);
+}
+
+fn stroke(c: &mut Canvas, pts: &[(f32, f32)], r: f32, col: [u8; 3]) {
+    for seg in pts.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        let n = ((b.0 - a.0).hypot(b.1 - a.1) * 3.0) as usize + 1;
+        for k in 0..=n {
+            let t = k as f32 / n as f32;
+            dot(c, a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, r, col);
+        }
+    }
+}
+
+fn render_png(
+    path: &Path,
+    lines: &[Line],
+    place: &[(f32, u32)],
+    boxes: &[Bx],
+    fonts: &[FontVec; 2],
+    ww: f32,
+    hh: f32,
+) -> Result<(usize, usize), f37::Error> {
+    let margin = 1.5;
+    // Хочемо ~40 пікселів на em, але не більше 120 Мпікс.
+    let ppe = 40f32.min((120e6 / ((ww + 2.0 * margin) * (hh + 2.0 * margin))).sqrt());
+    if ppe < 6.0 {
+        return Err("формула завелика для однієї PNG, відкрий index.html".into());
+    }
+    let (w, h) = (((ww + 2.0 * margin) * ppe).ceil() as usize, ((hh + 2.0 * margin) * ppe).ceil() as usize);
+    let mut c = Canvas::new(w, h);
+    for (li, line) in lines.iter().enumerate() {
+        let end = lines.get(li + 1).map_or(place.len(), |l| l.start);
+        for &(x, t) in &place[line.start..end] {
+            let (bx, by) = ((x + margin) * ppe, (line.base + margin) * ppe);
+            for cmd in &boxes[t as usize].cmds {
+                match cmd {
+                    Cmd::Text { x, y, size, font, col, s } => {
+                        let f = &fonts[*font as usize];
+                        let sf = f.as_scaled(PxScale::from(size * ppe));
+                        let mut gx = bx + x * ppe;
+                        for ch in s.chars() {
+                            let id = f.glyph_id(ch);
+                            let g = id.with_scale_and_position(size * ppe, point(gx, by + y * ppe));
+                            gx += sf.h_advance(id);
+                            let Some(og) = f.outline_glyph(g) else { continue };
+                            let bb = og.px_bounds();
+                            let col = PALETTE[*col as usize];
+                            og.draw(|px, py, v| {
+                                let (qx, qy) = (bb.min.x as i64 + px as i64, bb.min.y as i64 + py as i64);
+                                if qx >= 0 && qy >= 0 && (qx as usize) < w && (qy as usize) < h {
+                                    let p = &mut c.px[qy as usize * w + qx as usize];
+                                    for i in 0..3 {
+                                        p[i] = p[i] * (1.0 - v) + col[i] as f32 * v;
+                                    }
+                                    p[3] = p[3] * (1.0 - v) + v;
+                                }
+                            });
+                        }
+                    }
+                    Cmd::Rect { x, y, w: rw, h: rh, col } => {
+                        let (x0, y0) = (bx + x * ppe, by + y * ppe);
+                        c.rect(x0, y0, x0 + rw * ppe, y0 + (rh * ppe).max(1.0), PALETTE[*col as usize], 1.0);
+                    }
+                    Cmd::Poly { pts, width, col } => {
+                        let pts: Vec<(f32, f32)> = pts.iter().map(|&(px, py)| (bx + px * ppe, by + py * ppe)).collect();
+                        stroke(&mut c, &pts, (width * ppe / 2.0).max(0.6), PALETTE[*col as usize]);
+                    }
+                    Cmd::Paren { x, top, bot, w: pw, right, col } => {
+                        let x0 = bx + x * ppe;
+                        let pw = pw * ppe;
+                        let (near, far) = if *right { (x0 + pw * 0.25, x0 + pw * 0.85) } else { (x0 + pw * 0.75, x0 + pw * 0.15) };
+                        let (t0, b0) = (by + top * ppe, by + bot * ppe);
+                        let mid = (t0 + b0) / 2.0;
+                        let pts: Vec<(f32, f32)> = (0..=40)
+                            .map(|k| {
+                                let t = k as f32 / 40.0;
+                                let u = 1.0 - t;
+                                (u * u * near + 2.0 * u * t * far + t * t * near, u * u * t0 + 2.0 * u * t * mid + t * t * b0)
+                            })
+                            .collect();
+                        stroke(&mut c, &pts, (0.03 * ppe).max(0.6), PALETTE[*col as usize]);
+                    }
+                }
+            }
+        }
+    }
+    let rgb: Vec<u8> = c
+        .px
+        .iter()
+        .flat_map(|p| std::array::from_fn::<u8, 3, _>(|i| (BG[i] as f32 * (1.0 - p[3]) + p[i]).clamp(0.0, 255.0) as u8))
+        .collect();
+    let f = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut enc = png::Encoder::new(f, w as u32, h as u32);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()?.write_image_data(&rgb)?;
+    Ok((w, h))
+}
+
 // ---------- запис ----------
 
 fn b64(data: &[u8]) -> String {
@@ -268,7 +371,16 @@ fn template_json(bx: &Bx) -> String {
 }
 
 fn run() -> Result<(), f37::Error> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let png_out = match args.iter().position(|a| a == "--png") {
+        Some(i) if i + 1 < args.len() => {
+            let p = args.remove(i + 1);
+            args.remove(i);
+            Some(PathBuf::from(p))
+        }
+        Some(_) => return Err(USAGE.into()),
+        None => None,
+    };
     let input = args.first().ok_or(USAGE)?;
     let out = args.get(1).map_or_else(|| PathBuf::from(format!("{input}-poster")), PathBuf::from);
     let t0 = std::time::Instant::now();
@@ -276,8 +388,7 @@ fn run() -> Result<(), f37::Error> {
     let src = prog.to_string();
     let bad = src.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty() && *s != "37" && *s != "73").count();
 
-    let dir = FONT_DIRS.iter().map(Path::new).find(|d| d.join("DejaVuSerif.ttf").exists()).ok_or("не знайшов шрифт DejaVu Serif")?;
-    let (reg, bold) = (std::fs::read(dir.join("DejaVuSerif.ttf"))?, std::fs::read(dir.join("DejaVuSerif-Bold.ttf"))?);
+    let (reg, bold) = (f37::fonts::load("DejaVuSerif.ttf")?, f37::fonts::load("DejaVuSerif-Bold.ttf")?);
     let ts = Typesetter::new(reg.clone(), bold.clone())?;
     let mut tpl = Templates { ts: &ts, boxes: Vec::new(), index: HashMap::new() };
 
@@ -304,6 +415,13 @@ fn run() -> Result<(), f37::Error> {
         (lines, place) = break_lines(&pieces, &boxes, width);
     }
     let (ww, hh) = (width.max(1.0), lines.last().map_or(1.0, |l| l.bot));
+
+    if let Some(path) = png_out {
+        let fonts = [FontVec::try_from_vec(reg)?, FontVec::try_from_vec(bold)?];
+        let (w, h) = render_png(&path, &lines, &place, &boxes, &fonts, ww, hh)?;
+        eprintln!("{input} -> {}: {w}×{h} px, {} блоків, {:.1} с", path.display(), place.len(), t0.elapsed().as_secs_f64());
+        return Ok(());
+    }
 
     // Огляд: кожен шаблон растеризується раз, далі - копії.
     let ppe = (8192.0 / ww).min((24e6 / (ww * hh)).sqrt()).min(4.0);

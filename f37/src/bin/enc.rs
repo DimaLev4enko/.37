@@ -9,6 +9,8 @@ use std::path::PathBuf;
 const USAGE: &str = "\
 37enc ЗВУК ВИХІД.37 [--peaks N] [--no-noise] [--max-seconds N]
     будь-який звук (WAV напряму, решта через ffmpeg) -> синуси + шум
+37enc text \"СЛОВО\" ВИХІД.37
+    звук, у спектрограмі якого написане слово (кожен піксель букви - синус)
 37enc formula \"ФОРМУЛА\" ВИХІД.37 [--seconds N] [--sr N]
     y(t) з 37, 73, t, + - · / ^ √ ! sin cos arccos arctan exp ln floor mod, π";
 
@@ -38,6 +40,17 @@ fn run() -> Result<(), f37::Error> {
             }
             _ => pos.push(a.clone()),
         }
+    }
+
+    if pos.first().map(String::as_str) == Some("text") {
+        let [_, word, out] = &pos[..] else { return Err(USAGE.into()) };
+        let font = ab_glyph::FontVec::try_from_vec(f37::fonts::load("DejaVuSans-Bold.ttf")?)?;
+        let consts = AudioConsts::default();
+        let audio = f37::audio::text::word_audio(word, &font, &consts);
+        let prog = audio.to_program(&mut ConstCompiler::default(), &consts);
+        std::fs::write(out, f37::write_file(Kind::Audio, CODEC_AUDIO_SMS, &prog))?;
+        eprintln!("слово -> {out}: {} синусів, {:.1} с", audio.partials.len(), (audio.frames() * audio.hop) as f64 / audio.sr as f64);
+        return Ok(());
     }
 
     if pos.first().map(String::as_str) == Some("formula") {
