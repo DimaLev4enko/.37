@@ -372,8 +372,6 @@ fn template_json(bx: &Bx) -> String {
 
 fn run() -> Result<(), f37::Error> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let puzzle = args.iter().any(|a| a == "--puzzle");
-    args.retain(|a| a != "--puzzle");
     let png_out = match args.iter().position(|a| a == "--png") {
         Some(i) if i + 1 < args.len() => {
             let p = args.remove(i + 1);
@@ -499,8 +497,7 @@ fn run() -> Result<(), f37::Error> {
         .replace("{CHARS}", &group(src.chars().count()))
         .replace("{TOKENS}", &group(prog.to_nibbles().len()))
         .replace("{POOL}", &group(prog.pool.len()))
-        .replace("{BAD}", &bad.to_string())
-        .replace("{PUZZLE}", if puzzle { "true" } else { "false" });
+        .replace("{BAD}", &bad.to_string());
     std::fs::write(out.join("index.html"), html)?;
 
     let size: u64 = std::fs::read_dir(&out)?.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();

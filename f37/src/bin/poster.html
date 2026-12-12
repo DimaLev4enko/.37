@@ -23,7 +23,6 @@
     border:1px solid #3a3655; border-radius:6px; padding:4px 10px; cursor:pointer; text-decoration:none; }
   .actions button:hover, .actions .btn:hover { background:#2d2945; border-color:#00ff66; }
   .actions [hidden] { display:none; }
-  .pz { border-color:#00ff6655 !important; }
   .legend { display:flex; gap:12px; margin-left:auto; font-family:F37R, serif; }
   .legend span::before { content:""; display:inline-block; width:9px; height:9px; border-radius:2px;
     margin-right:5px; background:currentColor; }
@@ -52,7 +51,6 @@
     <button id="copy" type="button">Копіювати формулу</button>
     <a class="btn" href="original.37" download="{TITLE}">Скачати .37</a>
     <a class="btn" id="dlpng" href="formula.png" download="{STEM}.png" hidden>Скачати PNG</a>
-    <button class="pz" id="answer" type="button" hidden>Показати відповідь</button>
   </span>
   <span class="legend">
     <span style="color:#00ff66"><b>37</b></span><span style="color:#73ff37"><b>73</b></span>
@@ -267,15 +265,6 @@
     copyBtn.textContent = 'Скопійовано ✓';
     setTimeout(() => { copyBtn.textContent = 'Копіювати формулу'; }, 1600);
   });
-  // Режим загадки: лише «відповідь». Підказок немає - їх дає автор сам, якщо застрягнуть;
-  // звуку на сторінці теж немає - почути можна, лише самому програвши формулу.
-  if ({PUZZLE}) {
-    document.querySelectorAll('.pz').forEach(b => { b.hidden = false; });
-    document.getElementById('answer').addEventListener('click', () => {
-      window.open('https://www.youtube.com/watch?v=dQw4w9WgXcQ', '_blank', 'noopener');
-    });
-  }
-
   fetch('formula.png', { method: 'HEAD' }).then(r => {
     if (r.ok) document.getElementById('dlpng').hidden = false;
   }).catch(() => {});
