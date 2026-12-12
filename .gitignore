@@ -3,3 +3,4 @@ target/
 *.37
 *.png
 .env
+demo/

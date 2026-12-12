@@ -10,6 +10,7 @@ zstd = "0.13"
 hound = "3"
 rustfft = "6"
 png = "0.17"
+ab_glyph = "0.2"
 
 [dev-dependencies]
 f37-macro = { path = "../f37-macro" }
@@ -29,3 +30,7 @@ path = "src/bin/show.rs"
 [[bin]]
 name = "37spec"
 path = "src/bin/spec.rs"
+
+[[bin]]
+name = "37poster"
+path = "src/bin/poster.rs"

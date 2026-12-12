@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="37poster">
+<title>{TITLE} - формула .37</title>
+<style>
+  :root { --bg:#0b0a14; --panel:#14121f; --line:#26233a; --text:#e6e4f0; --dim:#8a87a3; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font:14px/1.4 system-ui, sans-serif; overflow:hidden; }
+  body { display:flex; flex-direction:column; }
+  header { display:flex; flex-wrap:wrap; gap:6px 18px; align-items:baseline; padding:10px 16px;
+    background:var(--panel); border-bottom:1px solid var(--line); }
+  h1 { font-size:16px; margin:0; font-weight:600; }
+  .stat { color:var(--dim); }
+  .stat b { color:var(--text); font-weight:600; font-variant-numeric:tabular-nums; }
+  .ok b { color:#7be07b; }
+  .legend { display:flex; gap:12px; margin-left:auto; font-family:"DejaVu Sans Mono", monospace; }
+  .legend span::before { content:""; display:inline-block; width:9px; height:9px; border-radius:2px;
+    margin-right:5px; background:currentColor; }
+  main { position:relative; flex:1; min-height:0; }
+  #c { position:absolute; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  #c.drag { cursor:grabbing; }
+  #mini { position:absolute; right:12px; bottom:12px; width:220px; border:1px solid var(--line); border-radius:6px;
+    background:var(--bg); cursor:pointer; touch-action:none; }
+  .hint { position:absolute; left:12px; bottom:12px; color:var(--dim); font-size:12px;
+    background:#14121fd9; padding:4px 8px; border-radius:6px; pointer-events:none; }
+  .zoom { position:absolute; left:12px; top:12px; color:var(--dim); font-size:12px;
+    background:#14121fd9; padding:3px 8px; border-radius:6px; pointer-events:none;
+    font-variant-numeric:tabular-nums; }
+  @media (max-width:600px) { .legend { margin-left:0; } #mini { width:120px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>{TITLE}</h1>
+  <span class="stat">тип <b>{KIND}</b></span>
+  <span class="stat"><b>{CHARS}</b> символів</span>
+  <span class="stat"><b>{TOKENS}</b> токенів</span>
+  <span class="stat">пул <b>{POOL}</b></span>
+  <span class="stat ok">чисел, крім 37 і 73: <b>{BAD}</b></span>
+  <span class="legend">
+    <span style="color:#ff9628">37</span><span style="color:#3cc8ff">73</span>
+    <span style="color:#be78ff">#посилання</span><span style="color:#78dc78">функції</span>
+  </span>
+</header>
+<main>
+  <canvas id="c"></canvas>
+  <canvas id="mini"></canvas>
+  <div class="zoom" id="zoom"></div>
+  <div class="hint">колесо - масштаб · тягни мишею · подвійний клік - ближче · 0 - уся формула</div>
+</main>
+<script src="formula.js"></script>
+<script>
+(() => {
+  const CW = 7, CH = 13, TEXT_FROM = 7;
+  const COLORS = ['#e1e1eb', '#ff9628', '#3cc8ff', '#be78ff', '#78dc78', '#696982', '#f0dc5a'];
+  const { cols, rows, g } = window.F37;
+  const W = cols * CW, H = rows * CH;
+
+  // Класи символів - ті самі правила, що й в огляді (Rust colorize).
+  const cls = new Uint8Array(g.length);
+  for (let i = 0; i < g.length; ) {
+    const ch = g[i], nx = g[i + 1];
+    let len = 1, k = 0;
+    if (ch === ' ') { k = 255; }
+    else if (ch === '#') { let j = i + 1; while (j < g.length && "37'".includes(g[j])) j++; len = j - i; k = 3; }
+    else if (ch === '3' && nx === '7') { len = 2; k = 1; }
+    else if (ch === '7' && nx === '3') { len = 2; k = 2; }
+    else if ('()[],'.includes(ch)) k = 5;
+    else if (ch === ':' || ch === '=') k = 6;
+    else if (/\p{L}/u.test(ch)) k = 4;
+    cls.fill(k, i, i + len);
+    i += len;
+  }
+
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  const mini = document.getElementById('mini'), mctx = mini.getContext('2d');
+  const zoomEl = document.getElementById('zoom');
+  let s = 1, ox = 0, oy = 0, vw = 0, vh = 0, dpr = 1, fit = 1, queued = false;
+  let mips = [];
+
+  const img = new Image();
+  img.onload = () => {
+    // Піраміда зменшених копій огляду, щоб здалеку не мерехтіло.
+    let cur = img;
+    mips = [img];
+    while (cur.width > 256 || cur.height > 256) {
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, cur.width >> 1); c.height = Math.max(1, cur.height >> 1);
+      const x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+      x.drawImage(cur, 0, 0, c.width, c.height);
+      mips.push(c); cur = c;
+    }
+    resize(); home(); draw();
+  };
+  img.src = 'overview.png';
+
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    vw = cv.clientWidth; vh = cv.clientHeight;
+    cv.width = Math.round(vw * dpr); cv.height = Math.round(vh * dpr);
+    const mw = mini.clientWidth || 220;
+    const mh = Math.round(mw * H / W);
+    mini.style.width = mw + 'px'; mini.style.height = mh + 'px';
+    mini.width = Math.round(mw * dpr); mini.height = Math.round(mh * dpr);
+    fit = Math.min(vw / W, vh / H) * 0.96;
+  }
+  function home() { s = fit; ox = (W - vw / s) / 2; oy = (H - vh / s) / 2; }
+  function clampView() {
+    s = Math.min(Math.max(s, fit * 0.5), 70 / CH);
+    const mx = vw / s * 0.5, my = vh / s * 0.5;
+    ox = Math.min(Math.max(ox, -mx), W - vw / s + mx);
+    oy = Math.min(Math.max(oy, -my), H - vh / s + my);
+  }
+  function req() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } }
+
+  function pickMip(pxPerCell) {
+    let m = 0;
+    while (m + 1 < mips.length && pxPerCell * (1 << (m + 1)) <= 1.5) m++;
+    return m;
+  }
+
+  function drawOverview() {
+    const m = pickMip(CW * s * dpr);
+    const src = mips[m];
+    ctx.imageSmoothingEnabled = CW * s * dpr < 1.5;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(src, -ox * s, -oy * s, W * s, H * s);
+  }
+
+  function drawText() {
+    const cw = CW * s, chh = CH * s;
+    ctx.font = '100px "DejaVu Sans Mono", monospace';
+    const adv = ctx.measureText('0').width / 100;
+    ctx.font = (cw / adv) + 'px "DejaVu Sans Mono", monospace';
+    ctx.textBaseline = 'middle';
+    const c0 = Math.max(0, Math.floor(ox / CW)), c1 = Math.min(cols, Math.ceil((ox + vw / s) / CW));
+    const r0 = Math.max(0, Math.floor(oy / CH)), r1 = Math.min(rows, Math.ceil((oy + vh / s) / CH));
+    for (let r = r0; r < r1; r++) {
+      const base = r * cols, y = (r * CH - oy) * s + chh / 2;
+      let i = c0;
+      while (i < c1) {
+        while (i < c1 && cls[base + i] === 255) i++;
+        if (i >= c1) break;
+        const k = cls[base + i];
+        let j = i + 1, end = j;
+        while (j < c1 && (cls[base + j] === k || cls[base + j] === 255)) { if (cls[base + j] === k) end = j + 1; j++; }
+        ctx.fillStyle = COLORS[k];
+        ctx.fillText(g.substring(base + i, base + end), (i * CW - ox) * s, y);
+        i = end;
+      }
+    }
+  }
+
+  function draw() {
+    if (!mips.length) return;
+    clampView();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0b0a14'; ctx.fillRect(0, 0, vw, vh);
+    if (CH * s >= TEXT_FROM) drawText(); else drawOverview();
+    zoomEl.textContent = '×' + (s / fit).toFixed(s / fit < 10 ? 1 : 0) + (CH * s >= TEXT_FROM ? ' · текст' : '');
+    drawMini();
+  }
+
+  function drawMini() {
+    const mw = mini.width, mh = mini.height;
+    mctx.setTransform(1, 0, 0, 1, 0, 0);
+    mctx.fillStyle = '#0b0a14'; mctx.fillRect(0, 0, mw, mh);
+    mctx.imageSmoothingEnabled = true; mctx.imageSmoothingQuality = 'high';
+    mctx.drawImage(mips[pickMip(mw / cols)], 0, 0, mw, mh);
+    const k = mw / W;
+    mctx.strokeStyle = '#ffffff'; mctx.lineWidth = Math.max(1, dpr);
+    mctx.strokeRect(ox * k, oy * k, Math.max(2, vw / s * k), Math.max(2, vh / s * k));
+  }
+
+  function zoomAt(f, sx, sy) {
+    const wx = ox + sx / s, wy = oy + sy / s;
+    s *= f; clampView();
+    ox = wx - sx / s; oy = wy - sy / s; req();
+  }
+
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    const d = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+    const r = cv.getBoundingClientRect();
+    zoomAt(Math.exp(-d * 0.0018), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+
+  const ptrs = new Map();
+  let pinch = 0;
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); cv.classList.add('drag'); pinch = 0; });
+  cv.addEventListener('pointermove', e => {
+    const p = ptrs.get(e.pointerId); if (!p) return;
+    if (ptrs.size === 1) { ox -= (e.clientX - p[0]) / s; oy -= (e.clientY - p[1]) / s; ptrs.set(e.pointerId, [e.clientX, e.clientY]); req(); return; }
+    ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    const [a, b] = [...ptrs.values()];
+    const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const r = cv.getBoundingClientRect();
+    if (pinch) zoomAt(d / pinch, (a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top);
+    pinch = d;
+  });
+  const up = e => { ptrs.delete(e.pointerId); pinch = 0; if (!ptrs.size) cv.classList.remove('drag'); };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('dblclick', e => { const r = cv.getBoundingClientRect(); zoomAt(e.shiftKey ? 1 / 3 : 3, e.clientX - r.left, e.clientY - r.top); });
+
+  function miniJump(e) {
+    const r = mini.getBoundingClientRect();
+    const wx = (e.clientX - r.left) / r.width * W, wy = (e.clientY - r.top) / r.height * H;
+    ox = wx - vw / s / 2; oy = wy - vh / s / 2; req();
+  }
+  mini.addEventListener('pointerdown', e => { mini.setPointerCapture(e.pointerId); miniJump(e); });
+  mini.addEventListener('pointermove', e => { if (e.buttons) miniJump(e); });
+
+  window.addEventListener('keydown', e => {
+    if (e.key === '0') { home(); req(); }
+    else if (e.key === '+' || e.key === '=') zoomAt(1.5, vw / 2, vh / 2);
+    else if (e.key === '-') zoomAt(1 / 1.5, vw / 2, vh / 2);
+  });
+  window.addEventListener('resize', () => { resize(); req(); });
+})();
+</script>
+</body>
+</html>
