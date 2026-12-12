@@ -477,18 +477,22 @@ fn run() -> Result<(), f37::Error> {
     }
     let tjson: Vec<String> = boxes.iter().map(template_json).collect();
     let js = format!(
-        "window.F37={{W:{},H:{},ppe:{},T:[{}],B:\"{}\"}};\n",
+        "window.F37={{W:{},H:{},ppe:{},T:[{}],B:\"{}\",S:\"{}\"}};\n",
         num(ww),
         num(hh),
         num(ppe),
         tjson.join(",\n"),
-        b64(&bin)
+        b64(&bin),
+        src.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
     );
     std::fs::write(out.join("formula.js"), js)?;
+    // Оригінал для кнопки «Скачати .37» (ASCII-ім'я, справжнє - в атрибуті download).
+    std::fs::copy(input, out.join("original.37"))?;
 
     let title = Path::new(input).file_name().map_or(input.clone(), |n| n.to_string_lossy().into_owned());
     let html = PAGE
-        .replace("{TITLE}", &title.replace('&', "&amp;").replace('<', "&lt;"))
+        .replace("{TITLE}", &title.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;"))
+        .replace("{STEM}", &title.trim_end_matches(".37").replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;"))
         .replace("{KIND}", h.kind.name())
         .replace("{CHARS}", &group(src.chars().count()))
         .replace("{TOKENS}", &group(prog.to_nibbles().len()))

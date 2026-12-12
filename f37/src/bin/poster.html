@@ -18,6 +18,11 @@
   .stat { color:var(--dim); }
   .stat b { color:var(--text); font-weight:600; font-variant-numeric:tabular-nums; }
   .ok b { color:#00ff66; }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; }
+  .actions button, .actions .btn { font:inherit; font-size:13px; color:var(--text); background:#221f33;
+    border:1px solid #3a3655; border-radius:6px; padding:4px 10px; cursor:pointer; text-decoration:none; }
+  .actions button:hover, .actions .btn:hover { background:#2d2945; border-color:#00ff66; }
+  .actions [hidden] { display:none; }
   .legend { display:flex; gap:12px; margin-left:auto; font-family:F37R, serif; }
   .legend span::before { content:""; display:inline-block; width:9px; height:9px; border-radius:2px;
     margin-right:5px; background:currentColor; }
@@ -42,6 +47,11 @@
   <span class="stat"><b>{TOKENS}</b> токенів</span>
   <span class="stat">пул <b>{POOL}</b></span>
   <span class="stat ok">чисел, крім 37 і 73: <b>{BAD}</b></span>
+  <span class="actions">
+    <button id="copy" type="button">Копіювати формулу</button>
+    <a class="btn" href="original.37" download="{TITLE}">Скачати .37</a>
+    <a class="btn" id="dlpng" href="formula.png" download="{STEM}.png" hidden>Скачати PNG</a>
+  </span>
   <span class="legend">
     <span style="color:#00ff66"><b>37</b></span><span style="color:#73ff37"><b>73</b></span>
     <span style="color:#be82ff">#посилання</span><span style="color:#78c8ff">функції</span>
@@ -242,6 +252,22 @@
     else if (e.key === '-') zoomAt(1 / 1.5, vw / 2, vh / 2);
   });
   window.addEventListener('resize', () => { resize(); req(); });
+
+  // Кнопки: копіювати текст формули, показати PNG, якщо вона лежить поруч.
+  const copyBtn = document.getElementById('copy');
+  copyBtn.addEventListener('click', async () => {
+    const text = window.F37.S;
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const ta = document.createElement('textarea'); ta.value = text;
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    copyBtn.textContent = 'Скопійовано ✓';
+    setTimeout(() => { copyBtn.textContent = 'Копіювати формулу'; }, 1600);
+  });
+  fetch('formula.png', { method: 'HEAD' }).then(r => {
+    if (r.ok) document.getElementById('dlpng').hidden = false;
+  }).catch(() => {});
 })();
 </script>
 </body>
