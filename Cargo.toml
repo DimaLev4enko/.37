@@ -1,0 +1,6 @@
+[workspace]
+resolver = "2"
+members = ["f37", "f37-macro"]
+
+[profile.release]
+debug = false

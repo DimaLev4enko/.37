@@ -1,0 +1,8 @@
+[package]
+name = "f37-macro"
+version = "0.1.0"
+edition = "2024"
+description = "f37!(...): формула, в якій з чисел лише 37 і 73"
+
+[lib]
+proc-macro = true

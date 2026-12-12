@@ -1,0 +1,79 @@
+//! 37enc - звук або формула -> .37
+
+use f37::audio::{AudioConsts, analysis};
+use f37::consts::ConstCompiler;
+use f37::expr::{Node, Op, Program};
+use f37::header::{CODEC_AUDIO_SMS, CODEC_FORMULA_WAVE, Kind};
+use std::path::PathBuf;
+
+const USAGE: &str = "\
+37enc ЗВУК ВИХІД.37 [--peaks N] [--no-noise] [--max-seconds N]
+    будь-який звук (WAV напряму, решта через ffmpeg) -> синуси + шум
+37enc formula \"ФОРМУЛА\" ВИХІД.37 [--seconds N] [--sr N]
+    y(t) з 37, 73, t, + - · / ^ √ ! sin cos arccos arctan exp ln floor mod, π";
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("37enc: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), f37::Error> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut pos = Vec::new();
+    let (mut peaks, mut noise, mut max_secs, mut secs, mut sr) = (60usize, true, None, 3i64, 48000i64);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = || it.next().ok_or(format!("{a}: немає значення")).and_then(|v| v.parse::<f64>().map_err(|_| format!("{a}: не число")));
+        match a.as_str() {
+            "--peaks" => peaks = val()? as usize,
+            "--no-noise" => noise = false,
+            "--max-seconds" => max_secs = Some(val()?),
+            "--seconds" => secs = val()? as i64,
+            "--sr" => sr = val()? as i64,
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            _ => pos.push(a.clone()),
+        }
+    }
+
+    if pos.first().map(String::as_str) == Some("formula") {
+        let [_, src, out] = &pos[..] else { return Err(USAGE.into()) };
+        let y = f37::parse::parse(src)?;
+        let mut cc = ConstCompiler::default();
+        let root = Node::op(Op::Wave, vec![cc.int(sr), cc.int(secs), y]);
+        let prog = Program { pool: vec![], root };
+        std::fs::write(out, f37::write_file(Kind::Formula, CODEC_FORMULA_WAVE, &prog))?;
+        eprintln!("формула -> {out}");
+        return Ok(());
+    }
+
+    let [input, out] = &pos[..] else { return Err(USAGE.into()) };
+    let t0 = std::time::Instant::now();
+    let (mut x, sr) = f37::io::read_audio(&PathBuf::from(input))?;
+    if let Some(m) = max_secs {
+        x.truncate((m * sr as f64) as usize);
+    }
+    let consts = AudioConsts::default();
+    let opts = analysis::Opts { max_peaks: peaks, noise, ..Default::default() };
+    let audio = analysis::analyze(&x, sr, &opts, &consts);
+    let mut cc = ConstCompiler::default();
+    let prog = audio.to_program(&mut cc, &consts);
+    let bytes = f37::write_file(Kind::Audio, CODEC_AUDIO_SMS, &prog);
+    std::fs::write(out, &bytes)?;
+    let secs = x.len() as f64 / sr as f64;
+    eprintln!(
+        "{input} -> {out}: {:.1} с, {} партіалів, пул {} виразів, {} токенів, {} байт ({:.1} кбіт/с), {:.1} с роботи",
+        secs,
+        audio.partials.len(),
+        prog.pool.len(),
+        prog.to_nibbles().len(),
+        bytes.len(),
+        bytes.len() as f64 * 8.0 / secs / 1000.0,
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}

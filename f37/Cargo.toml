@@ -1,0 +1,31 @@
+[package]
+name = "f37"
+version = "0.1.0"
+edition = "2024"
+description = "Формат .37: медиа, де в формулах лише 37 і 73"
+
+[dependencies]
+crc32fast = "1"
+zstd = "0.13"
+hound = "3"
+rustfft = "6"
+png = "0.17"
+
+[dev-dependencies]
+f37-macro = { path = "../f37-macro" }
+
+[[bin]]
+name = "37enc"
+path = "src/bin/enc.rs"
+
+[[bin]]
+name = "37dec"
+path = "src/bin/dec.rs"
+
+[[bin]]
+name = "37show"
+path = "src/bin/show.rs"
+
+[[bin]]
+name = "37spec"
+path = "src/bin/spec.rs"
