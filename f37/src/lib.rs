@@ -9,6 +9,7 @@ pub mod header;
 pub mod io;
 pub mod parse;
 pub mod refs;
+pub mod typeset;
 
 use expr::{Node, Op, Program};
 use header::{FLAG_DATA_CRC, FLAG_ZSTD, Header, Kind};
