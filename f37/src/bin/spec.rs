@@ -1,6 +1,5 @@
 //! 37spec - спектрограма прямо з параметрів, без генерації звуку.
 
-use f37::audio::Audio;
 use std::io::BufWriter;
 
 const USAGE: &str = "37spec ФАЙЛ.37 ВИХІД.png [--width N] [--height N]";
@@ -40,11 +39,8 @@ fn run() -> Result<(), f37::Error> {
         }
     }
     let [input, out] = &pos[..] else { return Err(USAGE.into()) };
-    let (h, prog) = f37::read_file(&std::fs::read(input)?)?;
-    if h.kind != f37::header::Kind::Audio {
-        return Err("спектрограма лише для аудіо-.37".into());
-    }
-    let a = Audio::from_value(&f37::eval::eval_program(&prog)?)?;
+    let tracks = f37::audio::track::read_file(&std::fs::read(input)?)?;
+    let a = tracks.first().ok_or("у файлі нема доріжок")?.audio()?;
     let frames = a.frames().max(1);
     let width = width.min(frames);
     let (fmin, fmax) = (a.beta.max(20.0), a.sr as f64 / 2.0);
@@ -59,7 +55,7 @@ fn run() -> Result<(), f37::Error> {
     let mut img = vec![DB_MIN; width * height];
     let db = |amp: f64| 20.0 * amp.max(1e-9).log10();
 
-    if let Some(n) = &a.noise {
+    for n in &a.noise {
         for (b, levels) in n.bands.iter().enumerate() {
             let (lo, hi) = (a.freq(n.edges[b]), a.freq(n.edges[b + 1]).min(fmax * 0.999));
             let (Some(y1), Some(y0)) = (row(lo.max(fmin)), row(hi)) else { continue };

@@ -79,7 +79,7 @@ pub fn word_audio(word: &str, font: &FontVec, consts: &AudioConsts) -> Audio {
             ls.extend(std::iter::repeat_n(l, n));
             ls.extend(fade.iter().rev());
             let len = ls.len();
-            partials.push(Partial { start: PAD + x0 * FRAMES_PER_COL - RAMP, l: ls, p: vec![p; len] });
+            partials.push(Partial { start: PAD + x0 * FRAMES_PER_COL - RAMP, l: ls, p: vec![p; len], pan: vec![] });
         }
     }
     partials.sort_by_key(|p| p.start);
@@ -90,6 +90,7 @@ pub fn word_audio(word: &str, font: &FontVec, consts: &AudioConsts) -> Audio {
         beta,
         lam_f,
         partials,
-        noise: None,
+        noise: vec![],
+        channels: 1,
     }
 }

@@ -1,6 +1,7 @@
 //! Кодек відео v0: ті самі хвилі через увесь кадр, але ще й у часі.
 //!
-//! Корінь: `video(W, H, кадрів/с, [шматки], звук)`. Звук - `audio(...)` або `[]`.
+//! Корінь: `video(W, H, кадрів/с, [шматки], звук)`. Звук - `[доріжки]` (див. `audio::track`);
+//! у файлах до 2026-12-24 - просто `audio(...)`.
 //! Шматок (до 37 кадрів) = `[N, cumsum[Δx], cumsum[Δy], [світло, синява, червоність]]`.
 //! Шар = `[δ, κ, [часові рівні]]`; рівень номер k (k півхвиль за шматок) - рядки, як у картинці.
 //!
@@ -13,9 +14,9 @@
 //! ρ = √((u/W')² + (v/H')² + (k/N)²).
 
 use crate::Error;
-use crate::audio::Audio;
+use crate::audio::track::{self, Track};
 use crate::eval::{EvalError, Value};
-use crate::expr::{Op, Program};
+use crate::expr::{Op, T_END};
 use crate::header::{CODEC_VIDEO_COS, Kind};
 use crate::image::dct::{self, Dct};
 use crate::image::{DELTA_DEN, MAX_PIXELS, c0, deltas, kappa, to_rgb, to_ycc};
@@ -49,7 +50,7 @@ pub struct Video {
     pub w: usize,
     pub h: usize,
     pub fps: f64,
-    pub audio: Option<Audio>,
+    pub tracks: Vec<Track>,
     data: Vec<u8>,
     parts: Vec<std::ops::Range<usize>>,
     /// Перший кадр кожного шматка і загальна кількість наприкінці.
@@ -337,12 +338,11 @@ impl Encoder {
         self.moves.clear();
     }
 
-    /// Готовий файл. `audio` - програма аудіокодека (її пул стає пулом файлу).
-    pub fn finish(mut self, audio: Option<&Program>) -> (Vec<u8>, usize, (usize, usize)) {
+    /// Готовий файл.
+    pub fn finish(mut self, tracks: &[Track]) -> Result<(Vec<u8>, usize, (usize, usize)), Error> {
         self.flush();
         let o = &mut self.out;
         o.open();
-        audio.iter().for_each(|a| a.pool.iter().for_each(|n| o.node(n)));
         o.close();
         o.op(Op::Video);
         o.int(self.w as i64);
@@ -351,16 +351,8 @@ impl Encoder {
         o.open();
         let mut data = pack::pack(&std::mem::take(&mut o.out));
         data.append(&mut self.packed);
-        o.close();
-        match audio {
-            Some(a) => o.node(&a.root),
-            None => {
-                o.open();
-                o.close();
-            }
-        }
-        data.extend(pack::pack(&o.out));
-        (crate::write_packed(Kind::Video, CODEC_VIDEO_COS, data), self.waves, self.moved)
+        data.extend(track::write_list(&[T_END], tracks)?);
+        Ok((crate::write_packed(Kind::Video, CODEC_VIDEO_COS, data), self.waves, self.moved))
     }
 }
 
@@ -491,10 +483,22 @@ impl Video {
     /// `data` - стиснуті дані з `read_data`.
     pub fn open(data: &[u8]) -> Result<Video, Error> {
         let parts = pack::parts(data).ok_or("блоки обірвані")?;
-        let [first, segs @ .., last] = &parts[..] else { return Err("у відео мало частин".into()) };
+        // Шматки тривають до частини, що починається з `]`.
+        let mut mid = 1;
+        while !pack::starts_with_close(&data[parts.get(mid).ok_or("у відео мало частин")?.clone()]).ok_or("частина зіпсована")? {
+            mid += 1;
+        }
+        let (first, segs) = (&parts[0], &parts[1..mid]);
         // Формула без шматків: голова + хвіст.
         let mut nib = pack::unpack(&data[first.clone()]).ok_or("голова зіпсована")?;
-        nib.extend(pack::unpack(&data[last.clone()]).ok_or("хвіст зіпсований")?);
+        nib.extend(pack::unpack(&data[parts[mid].clone()]).ok_or("хвіст зіпсований")?);
+        let list = match &parts[mid + 1..] {
+            [] => None,
+            [tracks @ .., _] => {
+                nib.push(T_END);
+                Some(track::read_list(data, tracks)?)
+            }
+        };
         let v = tokens::eval(&nib)?;
         let Value::Tagged(Op::Video, a) = &v else { return Err("корінь не video(...)".into()) };
         let (w, h, fps) = (a[0].num()?, a[1].num()?, a[2].num()?);
@@ -506,16 +510,16 @@ impl Video {
         if !a[3].list()?.is_empty() || segs.is_empty() {
             return Err("шматки відео лежать не окремо".into());
         }
-        let audio = match &a[4] {
-            Value::List(l) if l.is_empty() => None,
-            v => Some(Audio::from_value(v)?),
+        let tracks = match list {
+            Some(t) => t,
+            None => track::from_value(&a[4])?,
         };
         let mut v = Video {
             w: w.round() as usize,
             h: h.round() as usize,
             fps,
-            audio,
-            data: data.to_vec(),
+            tracks,
+            data: data[..parts[mid].start].to_vec(),
             parts: segs.to_vec(),
             starts: vec![0],
         };
@@ -524,6 +528,12 @@ impl Video {
             v.starts.push(v.starts.last().unwrap() + n);
         }
         Ok(v)
+    }
+
+    /// Те саме відео з іншими доріжками: шматки копіюються як є.
+    pub fn with_tracks(&self, tracks: &[Track]) -> Result<Vec<u8>, Error> {
+        let data = [&self.data[..], &track::write_list(&[T_END], tracks)?].concat();
+        Ok(crate::write_packed(Kind::Video, CODEC_VIDEO_COS, data))
     }
 
     pub fn segments(&self) -> usize {
@@ -626,7 +636,7 @@ mod tests {
     fn run(frames: &[Vec<u8>], w: usize, h: usize, motion: bool) -> (Vec<u8>, Video, (usize, usize)) {
         let mut e = Encoder::new(w, h, (30000, 1001), 80.0, motion);
         frames.iter().for_each(|f| e.push(f.clone()));
-        let (file, _, moved) = e.finish(None);
+        let (file, _, moved) = e.finish(&[]).unwrap();
         let (head, data) = crate::read_data(&file).unwrap();
         assert_eq!(head.kind, Kind::Video);
         let v = Video::open(data).unwrap();

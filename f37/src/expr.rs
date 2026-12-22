@@ -50,6 +50,10 @@ pub enum Op {
     Image,
     /// video(W, H, кадрів/с, [шматки], звук) - корінь кодека відео (див. `video`).
     Video,
+    /// track([назва], [мова], audio(...)) - звукова доріжка; тексти - коди літер (див. `audio::track`).
+    Track,
+    /// pan([зсув L кожного каналу], [компоненти]) - де в просторі звучать компоненти.
+    Pan,
 }
 
 const MAIN_OPS: [(u8, Op); 8] = [
@@ -82,7 +86,7 @@ const EXT_OPS: [(u8, Op); 15] = [
 ];
 
 /// EXT F: ще одна таблиця, код операції - третій nibble.
-const EXT2_OPS: [(u8, Op); 1] = [(0x0, Op::Video)];
+const EXT2_OPS: [(u8, Op); 3] = [(0x0, Op::Video), (0x1, Op::Track), (0x2, Op::Pan)];
 pub(crate) const T_EXT2: u8 = 0xF;
 
 pub(crate) const T_37: u8 = 0x0;
@@ -117,8 +121,8 @@ impl Op {
             Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow | Op::Mod => 2,
             Op::Audio => 6,
             Op::Video => 5,
-            Op::Osc | Op::Wave | Op::Image => 3,
-            Op::Noise => 2,
+            Op::Osc | Op::Wave | Op::Image | Op::Track => 3,
+            Op::Noise | Op::Pan => 2,
             _ => 1,
         }
     }
@@ -142,6 +146,8 @@ impl Op {
             Op::Wave => "wave",
             Op::Image => "image",
             Op::Video => "video",
+            Op::Track => "track",
+            Op::Pan => "pan",
             Op::Sqrt => "√",
             _ => return None,
         })

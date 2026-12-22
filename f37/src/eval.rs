@@ -89,7 +89,7 @@ pub(crate) fn apply_values(op: Op, vals: Vec<Value>) -> Result<Value, EvalError>
             });
             Value::List(Rc::new(out.collect::<Result<_, EvalError>>()?))
         }
-        Op::Audio | Op::Osc | Op::Noise | Op::Wave | Op::Image | Op::Video => Value::Tagged(op, Rc::new(vals)),
+        Op::Audio | Op::Osc | Op::Noise | Op::Wave | Op::Image | Op::Video | Op::Track | Op::Pan => Value::Tagged(op, Rc::new(vals)),
         _ => {
             let mut xs = [0.0; 2];
             for (x, v) in xs.iter_mut().zip(&vals) {

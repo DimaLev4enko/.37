@@ -23,6 +23,15 @@ ffmpeg37 - відкриває відео, фото, звук і .37, а пере
       --no-motion     не ловити рух камери
       -y              перезаписати вихідний файл
 
+    Звукові доріжки: беруться всі, з назвами й мовами, моно, стерео, 5.1 чи 7.1.
+      --tracks 2,1    лише ці з вхідного файлу і в такому порядку (перша - основна)
+      -an             без звуку вхідного файлу
+      -a ФАЙЛ         додати доріжку з іншого файлу; -a можна повторювати
+      -name НАЗВА     назва доданої щойно (-a) доріжки
+      -lang КОД       її мова: ukr, eng...
+      --peaks N       точність звуку, синусів щомиті (60)
+    До готового .37 теж можна: ffmpeg37 -i кіно.37 -a дубляж.mp3 -name Дубляж нове.37
+
 З .37 в інші формати не можна: .37 ідеальний.";
 
 fn main() {
@@ -42,13 +51,18 @@ fn run() -> Result<(), Error> {
         Some("tui") => return tui::run(args.get(1).map_or(".".into(), PathBuf::from)),
         Some("info") => {
             for f in &args[1..] {
-                println!("{f}: {}", media::open(f.as_ref())?.0.line());
+                let i = media::open(f.as_ref())?.0;
+                println!("{f}: {}", i.line());
+                for t in i.tracks.iter().filter(|_| i.tracks.len() > 1 || !i.tracks[0].name.is_empty()) {
+                    println!("    {}: {}", t.stream + 1, t.title());
+                }
             }
             return Ok(());
         }
         _ => {}
     }
     let (mut inputs, mut out, mut o, mut force) = (vec![], None, Opts::default(), false);
+    let (mut pick, mut added): (Option<Vec<usize>>, Vec<media::Source>) = (None, vec![]);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().ok_or(format!("{a}: немає значення"));
@@ -58,6 +72,15 @@ fn run() -> Result<(), Error> {
             "-q" => o.quality = Some(num(val()?)?),
             "--height" => o.height = num(val()?)?.max(16.0) as usize,
             "-t" => o.seconds = Some(num(val()?)?),
+            "-an" => pick = Some(vec![]),
+            "--tracks" => {
+                let list = val()?.split(',').map(|n| n.trim().parse().ok().filter(|&n: &usize| n > 0)).collect::<Option<_>>();
+                pick = Some(list.ok_or("--tracks: номери через кому, від 1")?);
+            }
+            "-a" => added.extend(media::sources(val()?.as_ref())?),
+            "-name" => added.last_mut().ok_or("-name пишеться після -a")?.info.name = val()?.clone(),
+            "-lang" => added.last_mut().ok_or("-lang пишеться після -a")?.info.lang = val()?.clone(),
+            "--peaks" => o.peaks = num(val()?)?.clamp(1.0, 500.0) as usize,
             "--no-motion" => o.motion = false,
             "-y" => force = true,
             _ if a.starts_with('-') => return Err(format!("не знаю «{a}»\n\n{USAGE}").into()),
@@ -79,6 +102,18 @@ fn run() -> Result<(), Error> {
         let to = out.clone().unwrap_or_else(|| media::default_out(i));
         if to.exists() && !force {
             return Err(format!("{} уже є (перезаписати: -y)", to.display()).into());
+        }
+        if pick.is_some() || !added.is_empty() {
+            // Номери - як у файлі, а не з основною попереду.
+            let own = media::open(i)?.0.tracks;
+            let mut list = Vec::new();
+            for n in pick.clone().unwrap_or_else(|| own.iter().map(|t| t.stream + 1).collect()) {
+                let info = own.iter().find(|t| t.stream + 1 == n).cloned();
+                let info = info.ok_or(format!("{}: доріжки {n} нема, усього їх {}", i.display(), own.len()))?;
+                list.push(media::Source { path: i.clone(), info });
+            }
+            list.extend(added.iter().cloned());
+            o.tracks = Some(list);
         }
         let r = media::convert(i, &to, &o, &Default::default(), &mut |p| eprint!("\r{}: {:3.0}% ", to.display(), p * 100.0));
         match r {

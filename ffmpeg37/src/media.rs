@@ -1,17 +1,17 @@
 //! Що за файл і як його перетворити у .37. Звичайне читає ffmpeg, .37 - бібліотека f37.
 
 use f37::Error;
+use f37::audio::synth::Synth;
+use f37::audio::track::{self, Track};
 use f37::audio::{AudioConsts, analysis};
-use f37::consts::ConstCompiler;
-use f37::expr::Program;
-use f37::header::{CODEC_AUDIO_SMS, CODEC_IMAGE_COS, Header, Kind};
+use f37::header::{CODEC_IMAGE_COS, Header, Kind};
 use f37::image::Image;
 use f37::video::Encoder;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
@@ -30,6 +30,31 @@ impl What {
     }
 }
 
+/// Звукова доріжка, як її видно в списку.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrackInfo {
+    pub name: String,
+    pub lang: String,
+    /// 0 - ще не знаємо (у .37 це видно, лише коли доріжку відкрито).
+    pub channels: usize,
+    pub sr: u32,
+    /// Номер серед звукових доріжок файлу.
+    pub stream: usize,
+}
+
+impl TrackInfo {
+    pub fn title(&self) -> String {
+        let t = track::title(&self.name, &self.lang, self.stream + 1);
+        match self.channels {
+            0 => t,
+            1 => t + ", моно",
+            2 => t + ", стерео",
+            3..=6 => t + ", 5.1",
+            _ => t + ", 7.1",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Info {
     pub what: What,
@@ -39,7 +64,8 @@ pub struct Info {
     pub h: usize,
     pub fps: (i64, i64),
     pub secs: f64,
-    pub sound: bool,
+    /// Перша - основна.
+    pub tracks: Vec<TrackInfo>,
     pub bytes: u64,
 }
 
@@ -53,10 +79,13 @@ impl Info {
             s += &format!(", {}×{}", self.w, self.h);
         }
         if self.what == What::Video {
-            s += &format!(", {:.0} кадрів/с{}", self.fps_f(), if self.sound { "" } else { ", без звуку" });
+            s += &format!(", {:.0} кадрів/с{}", self.fps_f(), if self.tracks.is_empty() { ", без звуку" } else { "" });
         }
         if self.what != What::Photo {
             s += &format!(", {}", clock(self.secs));
+        }
+        if self.tracks.len() > 1 {
+            s += &format!(", доріжок: {}", self.tracks.len());
         }
         s + &format!(", {}", size(self.bytes))
     }
@@ -98,14 +127,15 @@ pub fn probe(path: &Path) -> Result<Info, Error> {
     let bytes = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
     let out = tool("ffprobe")
         .args(["-v", "error", "-show_entries"])
-        .arg("format=duration,format_name:stream=codec_type,width,height,avg_frame_rate,r_frame_rate,duration:stream_side_data=rotation:stream_disposition=attached_pic")
+        .arg("format=duration,format_name:stream=codec_type,width,height,avg_frame_rate,r_frame_rate,duration:stream_side_data=rotation:stream_disposition=attached_pic,default:stream=channels,sample_rate:stream_tags=title,language")
         .args(["-of", "default=nw=0"])
         .arg(path)
         .output()
         .map_err(|e| format!("не вдалося запустити ffprobe: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let mut i = Info { what: What::Audio, is37: false, w: 0, h: 0, fps: (25, 1), secs: 0.0, sound: false, bytes };
+    let mut i = Info { what: What::Audio, is37: false, w: 0, h: 0, fps: (25, 1), secs: 0.0, tracks: vec![], bytes };
     let (mut video, mut turned, mut format) = (false, false, String::new());
+    let mut main = None;
     for block in text.split("[/STREAM]") {
         let get = |k: &str| block.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('='));
         let num = |k: &str| get(k).and_then(|v| v.parse::<f64>().ok());
@@ -116,7 +146,20 @@ pub fn probe(path: &Path) -> Result<Info, Error> {
             format = f.to_string();
         }
         match get("codec_type") {
-            Some("audio") => i.sound = true,
+            Some("audio") => {
+                let stream = i.tracks.len();
+                if get("DISPOSITION:default") == Some("1") {
+                    main = main.or(Some(stream));
+                }
+                let tag = |k| get(k).filter(|v| *v != "und").unwrap_or("").trim().to_string();
+                i.tracks.push(TrackInfo {
+                    name: tag("TAG:title"),
+                    lang: tag("TAG:language"),
+                    channels: num("channels").unwrap_or(2.0) as usize,
+                    sr: num("sample_rate").unwrap_or(48000.0) as u32,
+                    stream,
+                });
+            }
             // Обкладинка пісні - теж «відео», її не беремо.
             Some("video") if !video && get("DISPOSITION:attached_pic") != Some("1") => {
                 video = true;
@@ -132,11 +175,15 @@ pub fn probe(path: &Path) -> Result<Info, Error> {
             _ => {}
         }
     }
+    // Основна доріжка файлу - перша.
+    if let Some(m) = main {
+        i.tracks[..=m].rotate_right(1);
+    }
     if turned {
         std::mem::swap(&mut i.w, &mut i.h);
     }
     let still = format.contains("image2") || format.ends_with("_pipe");
-    i.what = match (video, i.sound) {
+    i.what = match (video, !i.tracks.is_empty()) {
         (true, _) if still || f37::io::is_image(path) => What::Photo,
         (true, _) => What::Video,
         (false, true) => What::Audio,
@@ -145,50 +192,124 @@ pub fn probe(path: &Path) -> Result<Info, Error> {
     Ok(i)
 }
 
-/// Прочитаний .37.
+/// Прочитаний .37. Доріжки - у тому ж порядку, що й `Info::tracks`.
 pub enum Doc {
-    Sound(Vec<f32>, u32),
+    Sound(Vec<Voice>),
     Photo(Image),
-    Video { video: f37::video::Video, sound: Option<Track> },
+    Video(f37::video::Video, Vec<Voice>),
 }
 
-/// Звук відео: синуси рахуються у хвилю один раз, коли вперше знадобились.
-pub struct Track {
-    audio: f37::audio::Audio,
-    pub sr: u32,
-    pcm: OnceLock<Vec<f32>>,
+impl Doc {
+    pub fn voices(&self) -> &[Voice] {
+        match self {
+            Doc::Sound(v) | Doc::Video(_, v) => v,
+            Doc::Photo(_) => &[],
+        }
+    }
 }
 
-impl Track {
-    pub fn pcm(&self) -> &[f32] {
-        self.pcm.get_or_init(|| f37::audio::synth::render(&self.audio))
+/// Доріжка .37: розпаковується, коли вперше знадобилась; тримаємо останню.
+pub enum Voice {
+    Track(Track, Mutex<Option<Arc<Sound>>>),
+    Ready(Arc<Sound>),
+}
+
+/// Звук, з якого можна взяти будь-який шматок.
+pub enum Sound {
+    Synth(Synth),
+    Pcm(Vec<f32>, u32),
+}
+
+impl Voice {
+    fn new(t: Track) -> Voice {
+        Voice::Track(t, Mutex::new(None))
+    }
+    pub fn sound(&self) -> Result<Arc<Sound>, Error> {
+        match self {
+            Voice::Ready(s) => Ok(s.clone()),
+            Voice::Track(t, m) => {
+                let mut m = m.lock().unwrap();
+                if m.is_none() {
+                    *m = Some(Arc::new(Sound::Synth(t.synth()?)));
+                }
+                Ok(m.clone().unwrap())
+            }
+        }
+    }
+    /// Звільнити пам'ять: увімкнули іншу доріжку.
+    pub fn forget(&self) {
+        if let Voice::Track(_, m) = self {
+            *m.lock().unwrap() = None;
+        }
+    }
+    fn info(&self, stream: usize) -> TrackInfo {
+        let (name, lang) = match self {
+            Voice::Track(t, _) => (t.name.clone(), t.lang.clone()),
+            _ => Default::default(),
+        };
+        TrackInfo { name, lang, stream, ..Default::default() }
+    }
+}
+
+impl Sound {
+    pub fn channels(&self) -> usize {
+        if let Sound::Synth(s) = self { s.audio.channels } else { 1 }
+    }
+    pub fn sr(&self) -> u32 {
+        match self {
+            Sound::Synth(s) => s.audio.sr,
+            Sound::Pcm(_, sr) => *sr,
+        }
+    }
+    pub fn len(&self) -> usize {
+        match self {
+            Sound::Synth(s) => s.len,
+            Sound::Pcm(x, _) => x.len(),
+        }
+    }
+    /// Канали вперемішку.
+    pub fn block(&self, from: usize, n: usize) -> Vec<f32> {
+        match self {
+            Sound::Synth(s) => s.block(from, n),
+            Sound::Pcm(x, _) => x[from.min(x.len())..(from + n).min(x.len())].to_vec(),
+        }
     }
 }
 
 pub fn open37(path: &Path) -> Result<(Info, Doc), Error> {
     let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let (h, packed): (Header, _) = f37::read_data(&data)?;
-    let mut i =
-        Info { what: What::Audio, is37: true, w: 0, h: 0, fps: (25, 1), secs: 0.0, sound: true, bytes: data.len() as u64 };
+    let bytes = data.len() as u64;
+    let mut i = Info { what: What::Audio, is37: true, w: 0, h: 0, fps: (25, 1), secs: 0.0, tracks: vec![], bytes };
     let doc = match h.kind {
         Kind::Image => {
             let im = Image::from_value(&f37::tokens::eval(&f37::read_tokens(&data)?.1)?)?;
-            (i.what, i.w, i.h, i.sound) = (What::Photo, im.w, im.h, false);
+            (i.what, i.w, i.h) = (What::Photo, im.w, im.h);
             Doc::Photo(im)
         }
         Kind::Video => {
             let mut v = f37::video::Video::open(packed)?;
-            (i.what, i.w, i.h, i.sound, i.secs) = (What::Video, v.w, v.h, v.audio.is_some(), v.seconds());
+            (i.what, i.w, i.h, i.secs) = (What::Video, v.w, v.h, v.seconds());
             i.fps = ((v.fps * 1000.0).round() as i64, 1000);
-            let sound = v.audio.take().map(|audio| Track { sr: audio.sr, audio, pcm: OnceLock::new() });
-            Doc::Video { video: v, sound }
+            let voices = std::mem::take(&mut v.tracks).into_iter().map(Voice::new).collect();
+            Doc::Video(v, voices)
+        }
+        Kind::Audio => {
+            let voices: Vec<Voice> = track::read_file(&data)?.into_iter().map(Voice::new).collect();
+            let s = voices.first().ok_or("у файлі нема жодної доріжки")?.sound()?;
+            i.secs = s.len() as f64 / s.sr() as f64;
+            Doc::Sound(voices)
         }
         _ => {
-            let (pcm, sr) = f37::decode_pcm(&h, &f37::read_file(&data)?.1)?;
+            let (pcm, _, sr) = f37::decode_sound(&data, 0)?;
             i.secs = pcm.len() as f64 / sr as f64;
-            Doc::Sound(pcm, sr)
+            Doc::Sound(vec![Voice::Ready(Arc::new(Sound::Pcm(pcm, sr)))])
         }
     };
+    i.tracks = doc.voices().iter().enumerate().map(|(k, v)| v.info(k)).collect();
+    if i.what == What::Audio {
+        i.tracks[0].channels = doc.voices()[0].sound()?.channels();
+    }
     Ok((i, doc))
 }
 
@@ -251,11 +372,29 @@ pub struct Opts {
     pub motion: bool,
     /// Взяти лише стільки секунд.
     pub seconds: Option<f64>,
+    /// None - усі доріжки вхідного файлу. Перша стає основною.
+    pub tracks: Option<Vec<Source>>,
+    /// Скільки найгучніших синусів звуку брати щомиті.
+    pub peaks: usize,
+}
+
+/// Звідки взяти доріжку: з будь-якого файлу, звичайного чи .37.
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub path: PathBuf,
+    pub info: TrackInfo,
+}
+
+/// Усі доріжки файлу.
+pub fn sources(path: &Path) -> Result<Vec<Source>, Error> {
+    let v: Vec<Source> =
+        open(path)?.0.tracks.into_iter().map(|info| Source { path: path.into(), info }).collect();
+    if v.is_empty() { Err(format!("{}: тут нема звуку", path.display()).into()) } else { Ok(v) }
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { quality: None, height: 0, motion: true, seconds: None }
+        Opts { quality: None, height: 0, motion: true, seconds: None, tracks: None, peaks: 60 }
     }
 }
 
@@ -274,17 +413,64 @@ pub fn default_out(input: &Path) -> PathBuf {
     (2..).map(|k| named(format!("{stem}-{k}"))).find(|p| !p.exists()).unwrap()
 }
 
-fn encode_sound(path: &Path, secs: Option<f64>) -> Result<(Program, f64), Error> {
-    let (mut x, sr) = f37::io::read_audio(path)?;
-    if let Some(s) = secs {
-        x.truncate((s * sr as f64) as usize);
-    }
-    if x.is_empty() {
-        return Err("у файлі немає звуку".into());
-    }
-    let consts = AudioConsts::default();
-    let a = analysis::analyze(&x, sr, &analysis::Opts::default(), &consts);
-    Ok((a.to_program(&mut ConstCompiler::default(), &consts), x.len() as f64 / sr as f64))
+/// Доріжки паралельно; `tick` викликається, поки вони робляться. Зі звичайного файлу - у синуси,
+/// з .37 - копія як є.
+fn encode_tracks(
+    list: &[Source],
+    secs: Option<f64>,
+    peaks: usize,
+    stop: &AtomicBool,
+    tick: &mut dyn FnMut(f64),
+) -> Result<Vec<Track>, Error> {
+    let one = |s: &Source| -> Result<Track, Error> {
+        let (path, i) = (&s.path, &s.info);
+        if is37(path) {
+            let data = std::fs::read(path)?;
+            let (h, packed) = f37::read_data(&data)?;
+            let tracks = match h.kind {
+                Kind::Video => f37::video::Video::open(packed)?.tracks,
+                _ => track::read_file(&data)?,
+            };
+            let mut t = tracks.into_iter().nth(i.stream).ok_or("такої доріжки нема")?;
+            (t.name, t.lang) = (i.name.clone(), i.lang.clone());
+            return Ok(t);
+        }
+        let mut p = f37::io::SoundPipe::open(path, i.stream, i.channels, i.sr, secs)?;
+        let (ch, sr) = (p.channels, p.sr);
+        let mut any = false;
+        let o = analysis::Opts { max_peaks: if ch > 2 { peaks * 3 / 2 } else { peaks }, ..Default::default() };
+        let a = analysis::analyze_stream(ch, sr, &o, &AudioConsts::default(), &mut |b| {
+            let n = if stop.load(Ordering::Relaxed) { 0 } else { p.read(b) };
+            any |= n > 0;
+            n
+        });
+        if !any && !stop.load(Ordering::Relaxed) {
+            return Err(format!("{}: доріжку {} не вдалося прочитати", path.display(), i.stream + 1).into());
+        }
+        Ok(Track::new(&i.name, &i.lang, &a))
+    };
+    // Помилка між потоками ходить текстом.
+    type Slot = Mutex<Option<Result<Track, String>>>;
+    let slots: Vec<Slot> = list.iter().map(|_| Mutex::new(None)).collect();
+    let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    std::thread::scope(|sc| {
+        for _ in 0..list.len().min(4) {
+            sc.spawn(|| {
+                while let Some(s) = list.get(next.load(Ordering::Relaxed)).and_then(|_| {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    list.get(k).map(|s| (k, s))
+                }) {
+                    *slots[s.0].lock().unwrap() = Some(one(s.1).map_err(|e| e.to_string()));
+                    done.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+        }
+        while done.load(Ordering::Relaxed) < list.len() {
+            tick(done.load(Ordering::Relaxed) as f64 / list.len() as f64);
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    });
+    slots.into_iter().map(|s| s.into_inner().unwrap().unwrap().map_err(Into::into)).collect()
 }
 
 /// Перетворює у .37. `progress` отримує частку 0..1. Повертає короткий підсумок.
@@ -295,7 +481,7 @@ pub fn convert(
     stop: &AtomicBool,
     progress: &mut dyn FnMut(f64),
 ) -> Result<String, Error> {
-    if is37(input) {
+    if is37(input) && o.tracks.is_none() {
         return Err("це вже .37. Краще не буває, а назад нема куди".into());
     }
     if !out.extension().is_some_and(|e| e == "37") {
@@ -305,11 +491,21 @@ pub fn convert(
     if same(input, out) {
         return Err("вхід і вихід - той самий файл".into());
     }
-    let info = probe(input)?;
+    let (info, doc) = open(input)?;
+    let list = o.tracks.clone().unwrap_or_else(|| {
+        info.tracks.iter().map(|t| Source { path: input.into(), info: t.clone() }).collect()
+    });
+    let count = |n: usize| if n > 1 { format!(", доріжок {n}") } else { String::new() };
     let quality = o.quality.unwrap_or(default_quality(info.what)).clamp(1.0, 100.0);
     let t0 = std::time::Instant::now();
     progress(0.0);
     let (bytes, more) = match info.what {
+        What::Photo if is37(input) => return Err("фото вже .37, а звуку в нього не буває".into()),
+        What::Video if doc.is_some() => {
+            let Some(Doc::Video(v, _)) = &doc else { unreachable!() };
+            let t = encode_tracks(&list, Some(info.secs), o.peaks, stop, progress)?;
+            (v.with_tracks(&t)?, format!("відео не чіпав{}", count(t.len())))
+        }
         What::Photo => {
             let (rgb, w, h) = read_photo(input, &info)?;
             let im = Image::analyze(&rgb, w, h, quality);
@@ -320,9 +516,12 @@ pub fn convert(
             (b, format!("хвиль {}", im.waves().iter().sum::<usize>()))
         }
         What::Audio => {
-            let (p, secs) = encode_sound(input, o.seconds)?;
-            progress(0.7);
-            (f37::write_file(Kind::Audio, CODEC_AUDIO_SMS, &p), clock(secs))
+            if list.is_empty() {
+                return Err("не вибрано жодної доріжки".into());
+            }
+            let t = encode_tracks(&list, o.seconds, o.peaks, stop, progress)?;
+            let secs = o.seconds.map_or(info.secs, |s| s.min(info.secs));
+            (track::write_file(&t)?, clock(secs) + &count(t.len()))
         }
         What::Video => {
             let (mut w, mut h) = (info.w, info.h);
@@ -342,11 +541,11 @@ pub fn convert(
             if enc.count == 0 {
                 return Err("ffmpeg не дав жодного кадру".into());
             }
-            let count = enc.count;
-            let sound = if info.sound { Some(encode_sound(input, Some(secs))?.0) } else { None };
-            progress(0.95);
-            let (b, waves, moved) = enc.finish(sound.as_ref());
-            (b, format!("{w}×{h}, кадрів {count}, хвиль {waves}, за камерою їхало {} шматків з {}", moved.0, moved.1))
+            let frames = enc.count;
+            let t = encode_tracks(&list, Some(secs), o.peaks, stop, &mut |p| progress(0.9 + 0.08 * p))?;
+            let (b, waves, moved) = enc.finish(&t)?;
+            let cam = format!("за камерою їхало {} шматків з {}", moved.0, moved.1);
+            (b, format!("{w}×{h}, кадрів {frames}, хвиль {waves}, {cam}{}", count(t.len())))
         }
     };
     if stop.load(Ordering::Relaxed) {

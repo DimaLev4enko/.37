@@ -174,6 +174,12 @@ pub fn first_item(b: &[u8], at: usize) -> Option<Vec<u8>> {
     if let Word::Item(i) = w.get(at)? { d.get(*i as usize).cloned() } else { None }
 }
 
+/// Чи починається частина з `]`.
+pub fn starts_with_close(b: &[u8]) -> Option<bool> {
+    let n = u32::from_le_bytes(b.get(5..HEAD)?.try_into().ok()?) as usize;
+    Some(decode(b.get(HEAD..HEAD.checked_add(n)?)?, 1)?.0.first() == Some(&Word::Close))
+}
+
 /// None - дані зіпсовані.
 pub fn unpack(b: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();

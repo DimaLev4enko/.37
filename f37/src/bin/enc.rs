@@ -1,9 +1,10 @@
 //! 37enc - звук, фото або формула -> .37
 
+use f37::audio::track::{self, Track};
 use f37::audio::{AudioConsts, analysis};
 use f37::consts::ConstCompiler;
 use f37::expr::{Node, Op, Program};
-use f37::header::{CODEC_AUDIO_SMS, CODEC_FORMULA_WAVE, CODEC_IMAGE_COS, Kind};
+use f37::header::{CODEC_FORMULA_WAVE, CODEC_IMAGE_COS, Kind};
 use f37::image::Image;
 use std::path::PathBuf;
 
@@ -52,8 +53,7 @@ fn run() -> Result<(), f37::Error> {
         let font = ab_glyph::FontVec::try_from_vec(f37::fonts::load("DejaVuSans-Bold.ttf")?)?;
         let consts = AudioConsts::default();
         let audio = f37::audio::text::word_audio(word, &font, &consts);
-        let prog = audio.to_program(&mut ConstCompiler::default(), &consts);
-        std::fs::write(out, f37::write_file(Kind::Audio, CODEC_AUDIO_SMS, &prog))?;
+        std::fs::write(out, track::write_file(&[Track::new(word, "", &audio)])?)?;
         eprintln!("слово -> {out}: {} синусів, {:.1} с", audio.partials.len(), (audio.frames() * audio.hop) as f64 / audio.sr as f64);
         return Ok(());
     }
@@ -89,24 +89,21 @@ fn run() -> Result<(), f37::Error> {
         );
         return Ok(());
     }
-    let (mut x, sr) = f37::io::read_audio(&PathBuf::from(input))?;
+    let (mut x, ch, sr) = f37::io::read_audio(&PathBuf::from(input))?;
     if let Some(m) = max_secs {
-        x.truncate((m * sr as f64) as usize);
+        x.truncate((m * sr as f64) as usize * ch);
     }
     let consts = AudioConsts::default();
     let opts = analysis::Opts { max_peaks: peaks, noise, ..Default::default() };
-    let audio = analysis::analyze(&x, sr, &opts, &consts);
-    let mut cc = ConstCompiler::default();
-    let prog = audio.to_program(&mut cc, &consts);
-    let bytes = f37::write_file(Kind::Audio, CODEC_AUDIO_SMS, &prog);
+    let audio = analysis::analyze(&x, ch, sr, &opts, &consts);
+    let bytes = track::write_file(&[Track::new("", "", &audio)])?;
     std::fs::write(out, &bytes)?;
-    let secs = x.len() as f64 / sr as f64;
+    let secs = (x.len() / ch) as f64 / sr as f64;
     eprintln!(
-        "{input} -> {out}: {:.1} с, {} партіалів, пул {} виразів, {} токенів, {} байт ({:.1} кбіт/с), {:.1} с роботи",
+        "{input} -> {out}: {:.1} с, каналів {}, {} партіалів, {} байт ({:.1} кбіт/с), {:.1} с роботи",
         secs,
+        audio.channels,
         audio.partials.len(),
-        prog.pool.len(),
-        prog.to_nibbles().len(),
         bytes.len(),
         bytes.len() as f64 * 8.0 / secs / 1000.0,
         t0.elapsed().as_secs_f64()

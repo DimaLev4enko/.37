@@ -192,6 +192,12 @@ impl App {
                     p.seek(p.pos() + if k == KeyCode::Right { 5.0 } else { -5.0 });
                 }
             }
+            KeyCode::Char('a' | 'ф') => {
+                if let (Some(p), Some(o)) = (&mut self.player, &self.open) {
+                    p.set_track((p.track() + 1) % o.info.tracks.len().max(1));
+                    self.note = format!("Звучить: {}", o.info.tracks.get(p.track()).map_or("тиша".into(), |t| t.title()));
+                }
+            }
             KeyCode::Char(c @ ('+' | '=' | '-')) => {
                 let q = self.quality.unwrap_or(self.usual());
                 self.quality = Some((q + if c == '-' { -5.0 } else { 5.0 }).clamp(1.0, 100.0));
@@ -281,7 +287,7 @@ impl App {
         };
         let q = self.quality.map_or("звична".into(), |q| format!("{q:.0}"));
         lines[2] = Line::styled(
-            format!("Enter відкрити   пробіл пауза   ←→ перемотка   c зробити .37   +- якість: {q}   q вийти"),
+            format!("Enter відкрити   пробіл пауза   ←→ перемотка   a доріжка   c зробити .37   +- якість: {q}   q вийти"),
             DIM,
         );
         f.render_widget(Clear, rows[1]);

@@ -1,7 +1,7 @@
 //! Вікно: зверху файл, посередині картинка чи звук, знизу програвання і кнопка «у .37».
 
 use crate::job::Job;
-use crate::media::{self, Doc, Info, Opts, What, clock};
+use crate::media::{self, Doc, Info, Opts, Source, What, clock};
 use crate::player::{self, Player};
 use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2, pos2, vec2};
 use f37::Error;
@@ -27,6 +27,8 @@ struct Open {
 
 enum Msg {
     Pick(PathBuf),
+    AddTracks(Vec<Source>),
+    NoTracks(String),
     Ready(Box<Open>),
     Fail(String),
 }
@@ -41,6 +43,9 @@ struct App {
     error: Option<String>,
     quality: f64,
     height: usize,
+    /// Доріжки майбутнього .37: чи брати, звідки, назва й мова.
+    tracks: Vec<(bool, Source)>,
+    show_tracks: bool,
     job: Option<Job>,
 }
 
@@ -67,14 +72,14 @@ impl App {
         ctx.set_fonts(fonts);
         let mut v = egui::Visuals::dark();
         v.panel_fill = BG;
-        v.override_text_color = Some(FG);
         v.selection.bg_fill = ACC;
         v.selection.stroke = Stroke::new(1.0, BG);
         v.widgets.inactive.bg_fill = LINE;
         v.widgets.inactive.weak_bg_fill = Color32::from_rgb(38, 41, 50);
         v.widgets.hovered.weak_bg_fill = Color32::from_rgb(54, 58, 70);
         v.widgets.active.weak_bg_fill = LINE;
-        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
+            w.fg_stroke = Stroke::new(1.0, FG);
             w.corner_radius = CornerRadius::same(8);
             w.bg_stroke = Stroke::NONE;
         }
@@ -82,6 +87,9 @@ impl App {
         ctx.style_mut(|s| {
             s.spacing.button_padding = vec2(16.0, 9.0);
             s.spacing.item_spacing = vec2(12.0, 8.0);
+            s.spacing.interact_size.y = 40.0;
+            s.spacing.icon_width = 22.0;
+            s.spacing.icon_width_inner = 14.0;
             s.spacing.slider_width = 170.0;
             for f in s.text_styles.values_mut() {
                 *f = FontId::proportional(16.0);
@@ -97,6 +105,8 @@ impl App {
             error: None,
             quality: 75.0,
             height: 0,
+            tracks: vec![],
+            show_tracks: false,
             job: None,
         };
         if let Some(f) = file {
@@ -152,6 +162,8 @@ impl App {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Pick(p) => self.load(ctx, p),
+                Msg::AddTracks(v) => self.tracks.extend(v.into_iter().map(|s| (true, s))),
+                Msg::NoTracks(e) => self.error = Some(e),
                 Msg::Fail(e) => (self.loading, self.error) = (false, Some(e)),
                 Msg::Ready(mut o) => {
                     self.loading = false;
@@ -161,6 +173,9 @@ impl App {
                     }
                     self.quality = media::default_quality(o.info.what);
                     self.player = None;
+                    let own = |t: &media::TrackInfo| (true, Source { path: o.path.clone(), info: t.clone() });
+                    self.tracks = o.info.tracks.iter().map(own).collect();
+                    self.show_tracks = false;
                     match o.photo.take() {
                         Some((rgb, w, h)) => self.texture(ctx, &rgb, w, h),
                         None => {
@@ -210,7 +225,8 @@ impl App {
                 p.toggle();
             }
             ui.label(clock(p.pos()));
-            let w = (ui.available_width() - 70.0).max(60.0);
+            let many = o.info.tracks.len() > 1;
+            let w = (ui.available_width() - if many { 330.0 } else { 70.0 }).max(60.0);
             let (r, s) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click_and_drag());
             let k = (p.pos() / o.info.secs.max(1e-3)) as f32;
             let bar = Rect::from_center_size(r.center(), vec2(r.width(), 6.0));
@@ -222,6 +238,19 @@ impl App {
                 p.seek(((m.x - bar.left()) / bar.width()).clamp(0.0, 1.0) as f64 * o.info.secs);
             }
             ui.label(RichText::new(clock(o.info.secs)).color(DIM));
+            if many {
+                let mut n = p.track();
+                egui::ComboBox::from_id_salt("доріжка")
+                    .width(240.0)
+                    .truncate()
+                    .selected_text(o.info.tracks[n].title())
+                    .show_ui(ui, |ui| {
+                        for (i, t) in o.info.tracks.iter().enumerate() {
+                            ui.selectable_value(&mut n, i, t.title());
+                        }
+                    });
+                p.set_track(n);
+            }
         });
     }
 
@@ -264,12 +293,28 @@ impl App {
             }
             return;
         }
+        let mut go = false;
         if o.info.is37 {
-            ui.label(RichText::new("Це вже .37. Краще не буває.").color(ACC));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Це вже .37. Краще не буває.").color(ACC));
+                if o.info.what != What::Photo {
+                    if ui.add(egui::Button::new("Змінити доріжки").stroke(Stroke::new(if self.show_tracks { 2.0 } else { 0.0 }, ACC))).clicked() {
+                        self.show_tracks = !self.show_tracks;
+                    }
+                    let same = self.tracks.len() == o.info.tracks.len()
+                        && self.tracks.iter().zip(&o.info.tracks).all(|(a, b)| a.0 && a.1.info == *b);
+                    let save = egui::Button::new(RichText::new("Зберегти новий .37").color(BG)).fill(ACC);
+                    if !same && ui.add(save).clicked() {
+                        go = true;
+                    }
+                }
+            });
+            if go {
+                self.start(ctx);
+            }
             return;
         }
         ui.horizontal(|ui| {
-            ui.spacing_mut().interact_size.y = 40.0;
             if o.info.what != What::Audio {
                 ui.label("Якість");
                 ui.add(egui::Slider::new(&mut self.quality, 1.0..=100.0).integer());
@@ -283,19 +328,85 @@ impl App {
                     }
                 });
             }
+            if o.info.what != What::Photo {
+                let n = self.tracks.iter().filter(|t| t.0).count();
+                if ui.add(egui::Button::new(format!("Доріжки: {n}")).stroke(Stroke::new(if self.show_tracks { 2.0 } else { 0.0 }, ACC))).clicked() {
+                        self.show_tracks = !self.show_tracks;
+                    }
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let b = egui::Button::new(RichText::new("Зробити .37").color(BG).size(18.0)).fill(ACC);
                 if ui.add(b).clicked() {
-                    let opts = Opts { quality: Some(self.quality), height: self.height, ..Default::default() };
-                    let ctx = ctx.clone();
-                    // Під час роботи відео не грає: процесор потрібен конвертації.
-                    if let Some(p) = self.player.as_mut().filter(|p| !p.paused()) {
-                        p.toggle();
-                    }
-                    self.job = Some(Job::start(&o.path, opts, move || ctx.request_repaint()));
+                    go = true;
                 }
             });
         });
+        if go {
+            self.start(ctx);
+        }
+    }
+
+    fn start(&mut self, ctx: &egui::Context) {
+        let Some(o) = &self.open else { return };
+        let tracks = self.tracks.iter().filter(|t| t.0).map(|t| t.1.clone()).collect();
+        let tracks = (o.info.what != What::Photo).then_some(tracks);
+        let opts = Opts { quality: Some(self.quality), height: self.height, tracks, ..Default::default() };
+        // Під час роботи відео не грає: процесор потрібен конвертації.
+        if let Some(p) = self.player.as_mut().filter(|p| !p.paused()) {
+            p.toggle();
+        }
+        self.show_tracks = false;
+        let wake = ctx.clone();
+        self.job = Some(Job::start(&o.path, opts, move || wake.request_repaint()));
+    }
+
+    /// Список доріжок майбутнього файлу.
+    fn track_list(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        let (mut up, mut remove) = (None, None);
+        egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+            for (i, (on, s)) in self.tracks.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.checkbox(on, "");
+                    ui.add(egui::TextEdit::singleline(&mut s.info.name).hint_text("назва").desired_width(300.0));
+                    ui.add(egui::TextEdit::singleline(&mut s.info.lang).hint_text("мова").desired_width(60.0));
+                    if ui.add_enabled(i > 0, egui::Button::new("Вище")).clicked() {
+                        up = Some(i);
+                    }
+                    if self.open.as_ref().is_some_and(|o| o.path != s.path) && ui.button("Прибрати").clicked() {
+                        remove = Some(i);
+                    }
+                    let kind = match s.info.channels {
+                        0 => "",
+                        1 => "моно",
+                        2 => "стерео",
+                        3..=6 => "5.1",
+                        _ => "7.1",
+                    };
+                    let file = s.path.file_name().unwrap_or_default().to_string_lossy();
+                    let main = if i == 0 { "основна" } else { "" };
+                    ui.add(egui::Label::new(RichText::new(format!("{main}  {kind}  {file}")).color(DIM)).truncate());
+                });
+            }
+        });
+        if let Some(i) = up {
+            self.tracks.swap(i, i - 1);
+        }
+        if let Some(i) = remove {
+            self.tracks.remove(i);
+        }
+        if ui.button("Додати доріжку").clicked() {
+            let (tx, ctx) = (self.tx.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let files = rfd::FileDialog::new().set_title("Звук або відео, з якого взяти доріжки").pick_files();
+                for p in files.unwrap_or_default() {
+                    let _ = tx.send(match media::sources(&p) {
+                        Ok(v) => Msg::AddTracks(v),
+                        Err(e) => Msg::NoTracks(e.to_string()),
+                    });
+                }
+                ctx.request_repaint();
+            });
+        }
     }
 
     fn view(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
@@ -379,6 +490,9 @@ impl eframe::App for App {
         if self.open.is_some() {
             egui::TopBottomPanel::bottom("bottom").frame(pane).show(ctx, |ui| {
                 self.controls(ui);
+                if self.show_tracks && self.job.is_none() {
+                    self.track_list(ctx, ui);
+                }
                 self.convert(ctx, ui);
             });
         }

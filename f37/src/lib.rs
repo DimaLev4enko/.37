@@ -19,17 +19,18 @@ pub mod video;
 use expr::{Node, Op, Program};
 use header::{FLAG_DATA_CRC, FLAG_PACK, FLAG_ZSTD, Header, Kind};
 
-/// Декодує будь-який підтримуваний .37 у семпли моно + частоту дискретизації.
-pub fn decode_pcm(h: &Header, p: &Program) -> Result<(Vec<f32>, u32), Error> {
-    match h.kind {
-        Kind::Audio => {
-            let a = audio::Audio::from_value(&eval::eval_program(p)?)?;
-            Ok((audio::synth::render(&a), a.sr))
-        }
-        Kind::Formula => render_formula(p),
-        Kind::Image | Kind::Video => Err("це не звук".into()),
-        k => Err(format!("тип «{}» ще не вмію", k.name()).into()),
-    }
+/// Звук однієї доріжки (від 0): семпли (канали вперемішку), канали, частота.
+pub fn decode_sound(bytes: &[u8], track: usize) -> Result<(Vec<f32>, usize, u32), Error> {
+    let (h, data) = read_data(bytes)?;
+    let tracks = match h.kind {
+        Kind::Audio => audio::track::read_file(bytes)?,
+        Kind::Video => video::Video::open(data)?.tracks,
+        Kind::Formula => return render_formula(&read_file(bytes)?.1).map(|(x, sr)| (x, 1, sr)),
+        _ => return Err("це не звук".into()),
+    };
+    let t = tracks.get(track).ok_or(format!("доріжки {} нема, усього їх {}", track + 1, tracks.len()))?;
+    let a = t.audio()?;
+    Ok((audio::synth::render(&a), a.channels, a.sr))
 }
 
 /// `wave(sr, секунди, y(t))`: y рахується по семплах, t у секундах.
