@@ -1,4 +1,4 @@
-//! Звук з файлу (WAV напряму, решта через ffmpeg) і WAV на вихід.
+//! Звук з файлу (WAV напряму, решта через ffmpeg) і WAV на вихід; фото через крейт `image`.
 
 use crate::Error;
 use std::io::{Read, Write};
@@ -74,3 +74,36 @@ pub fn write_raw<W: Write>(mut w: W, samples: &[f32]) -> std::io::Result<()> {
     w.flush()
 }
 
+
+pub fn is_image(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp")
+}
+
+/// Фото у RGB з урахуванням повороту з телефона; прозоре лягає на біле.
+pub fn read_image(path: &Path) -> Result<(Vec<u8>, usize, usize), Error> {
+    use image::{DynamicImage, ImageDecoder, ImageReader};
+    let mut dec = ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
+    let turn = dec.orientation()?;
+    let mut im = DynamicImage::from_decoder(dec)?;
+    im.apply_orientation(turn);
+    let (w, h) = (im.width() as usize, im.height() as usize);
+    let over = |c: u8, a: u8| ((c as u32 * a as u32 + 255 * (255 - a as u32) + 127) / 255) as u8;
+    let rgb = if im.color().has_alpha() {
+        im.to_rgba8().pixels().flat_map(|p| [0, 1, 2].map(|k| over(p[k], p[3]))).collect()
+    } else {
+        im.to_rgb8().into_raw()
+    };
+    Ok((rgb, w, h))
+}
+
+/// За розширенням `out` (png, jpg, webp), без нього - PNG у stdout.
+pub fn write_image(out: Option<&str>, rgb: &[u8], w: usize, h: usize) -> Result<(), Error> {
+    use image::{ExtendedColorType::Rgb8, ImageEncoder, codecs::png::PngEncoder};
+    let (w, h) = (w as u32, h as u32);
+    match out {
+        Some(p) => image::save_buffer(p, rgb, w, h, Rgb8)?,
+        None => PngEncoder::new(std::io::stdout().lock()).write_image(rgb, w, h, Rgb8)?,
+    }
+    Ok(())
+}

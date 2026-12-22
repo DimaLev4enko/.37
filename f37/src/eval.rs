@@ -101,7 +101,7 @@ impl Ctx<'_> {
                         });
                         Value::List(Rc::new(out.collect::<Result<_, EvalError>>()?))
                     }
-                    Op::Audio | Op::Osc | Op::Noise | Op::Wave => Value::Tagged(*op, Rc::new(vals)),
+                    Op::Audio | Op::Osc | Op::Noise | Op::Wave | Op::Image => Value::Tagged(*op, Rc::new(vals)),
                     _ => {
                         let xs: Vec<f64> = vals.iter().map(Value::num).collect::<Result<_, _>>()?;
                         Value::Num(apply(*op, &xs))

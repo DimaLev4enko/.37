@@ -46,6 +46,8 @@ pub enum Op {
     Noise,
     /// wave(sr, секунди, y(t)) - корінь типу «формула».
     Wave,
+    /// image(W, H, [шари]) - корінь кодека картинки (див. `image`).
+    Image,
 }
 
 const MAIN_OPS: [(u8, Op); 8] = [
@@ -59,7 +61,7 @@ const MAIN_OPS: [(u8, Op); 8] = [
     (0x9, Op::Neg),
 ];
 
-const EXT_OPS: [(u8, Op); 14] = [
+const EXT_OPS: [(u8, Op); 15] = [
     (0x0, Op::Sin),
     (0x1, Op::Cos),
     (0x2, Op::Acos),
@@ -74,23 +76,31 @@ const EXT_OPS: [(u8, Op); 14] = [
     (0xB, Op::Osc),
     (0xC, Op::Noise),
     (0xD, Op::Wave),
+    (0xE, Op::Image),
+    // 0xF - запас: вхід у наступну таблицю операцій (відео тощо).
 ];
 
 const T_37: u8 = 0x0;
 const T_73: u8 = 0x1;
 const T_T: u8 = 0xA;
-const T_EXT: u8 = 0xB;
-const T_REF: u8 = 0xC;
-const T_LIST: u8 = 0xD;
-const T_END: u8 = 0xE;
+pub(crate) const T_EXT: u8 = 0xB;
+pub(crate) const T_REF: u8 = 0xC;
+pub(crate) const T_LIST: u8 = 0xD;
+pub(crate) const T_END: u8 = 0xE;
 const T_PAD: u8 = 0xF;
+
+/// Скільки аргументів іде за токеном операції (`ext` - це другий nibble розширеної).
+pub(crate) fn token_arity(t: u8, ext: bool) -> usize {
+    let table: &[(u8, Op)] = if ext { &EXT_OPS } else { &MAIN_OPS };
+    table.iter().find(|q| q.0 == t).map_or(0, |q| q.1.arity())
+}
 
 impl Op {
     pub fn arity(self) -> usize {
         match self {
             Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow | Op::Mod => 2,
             Op::Audio => 6,
-            Op::Osc | Op::Wave => 3,
+            Op::Osc | Op::Wave | Op::Image => 3,
             Op::Noise => 2,
             _ => 1,
         }
@@ -113,6 +123,7 @@ impl Op {
             Op::Osc => "osc",
             Op::Noise => "noise",
             Op::Wave => "wave",
+            Op::Image => "image",
             Op::Sqrt => "√",
             _ => return None,
         })
@@ -258,7 +269,11 @@ impl Program {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Program, DecodeError> {
         let nib: Vec<u8> = bytes.iter().flat_map(|b| [b >> 4, b & 0xF]).collect();
-        let mut r = Reader { nib: &nib, pos: 0, pool_len: 0 };
+        Program::from_nibbles(&nib)
+    }
+
+    pub fn from_nibbles(nib: &[u8]) -> Result<Program, DecodeError> {
+        let mut r = Reader { nib, pos: 0, pool_len: 0 };
         let pool = match r.node(0)? {
             Node::List(items) => items,
             _ => return Err(DecodeError::BadToken(nib[0])),

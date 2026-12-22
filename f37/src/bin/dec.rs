@@ -1,6 +1,11 @@
-//! 37dec - .37 -> звук. Без -o пише WAV у stdout: `37dec x.37 | mpv -`
+//! 37dec - .37 -> звук або фото. Без -o пише WAV/PNG у stdout: `37dec x.37 | mpv -`
 
-const USAGE: &str = "37dec ФАЙЛ.37 [-o ВИХІД.wav] [--raw]   (--raw: s16le моно без заголовка)";
+use f37::header::Kind;
+use f37::image::Image;
+
+const USAGE: &str = "\
+37dec ЗВУК.37 [-o ВИХІД.wav] [--raw]   (--raw: s16le моно без заголовка)
+37dec ФОТО.37 [-o ВИХІД.png|jpg] [--scale N]   (--scale 2: удвічі більше, 0.5: удвічі менше)";
 
 fn main() {
     if let Err(e) = run() {
@@ -12,11 +17,13 @@ fn main() {
 fn run() -> Result<(), f37::Error> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (mut input, mut out, mut raw) = (None, None, false);
+    let mut scale = 1.0f64;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" => out = Some(it.next().ok_or(USAGE)?.clone()),
             "--raw" => raw = true,
+            "--scale" => scale = it.next().and_then(|v| v.parse().ok()).ok_or("--scale: треба число")?,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -26,6 +33,19 @@ fn run() -> Result<(), f37::Error> {
     }
     let input = input.ok_or(USAGE)?;
     let (h, prog) = f37::read_file(&std::fs::read(&input)?)?;
+    if h.kind == Kind::Image {
+        let im = Image::from_value(&f37::eval::eval_program(&prog)?)?;
+        let size = |n: usize| ((n as f64 * scale).round() as usize).max(1);
+        let (w, hh) = (size(im.w), size(im.h));
+        if scale.is_nan() || scale <= 0.0 || w.saturating_mul(hh) > f37::image::MAX_PIXELS {
+            return Err(format!("не можу намалювати {w}×{hh}").into());
+        }
+        f37::io::write_image(out.as_deref(), &im.render(w, hh), w, hh)?;
+        if out.is_some() {
+            eprintln!("{input}: {w}×{hh}, хвиль {}", im.waves().iter().sum::<usize>());
+        }
+        return Ok(());
+    }
     let (pcm, sr) = f37::decode_pcm(&h, &prog)?;
     let w: Box<dyn std::io::Write> = match &out {
         Some(p) => Box::new(std::io::BufWriter::new(std::fs::File::create(p)?)),

@@ -56,12 +56,17 @@ pub const CODEC_AUDIO_SMS: u8 = 37;
 /// Формула y(t), що рендериться у звук.
 pub const CODEC_FORMULA_WAVE: u8 = 37;
 
+/// Картинка: косинусні хвилі через усе фото.
+pub const CODEC_IMAGE_COS: u8 = 37;
+
 pub const VERSION: [u8; 2] = [0, 1];
 
 /// Payload стиснутий zstd.
 pub const FLAG_ZSTD: u16 = 1 << 0;
 /// Останні 4 байти даних - CRC32 решти даних.
 pub const FLAG_DATA_CRC: u16 = 1 << 1;
+/// Payload - токени, стиснуті нашим `pack` (замість zstd).
+pub const FLAG_PACK: u16 = 1 << 2;
 
 /// Сирий заголовок. Лише байтові масиви, тож `repr(C)` без вирівнювання = рівно 37 байт.
 #[repr(C)]
