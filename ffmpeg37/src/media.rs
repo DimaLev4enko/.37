@@ -10,6 +10,7 @@ use f37::video::Encoder;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,7 +149,20 @@ pub fn probe(path: &Path) -> Result<Info, Error> {
 pub enum Doc {
     Sound(Vec<f32>, u32),
     Photo(Image),
-    Video(f37::video::Video),
+    Video { video: f37::video::Video, sound: Option<Track> },
+}
+
+/// Звук відео: синуси рахуються у хвилю один раз, коли вперше знадобились.
+pub struct Track {
+    audio: f37::audio::Audio,
+    pub sr: u32,
+    pcm: OnceLock<Vec<f32>>,
+}
+
+impl Track {
+    pub fn pcm(&self) -> &[f32] {
+        self.pcm.get_or_init(|| f37::audio::synth::render(&self.audio))
+    }
 }
 
 pub fn open37(path: &Path) -> Result<(Info, Doc), Error> {
@@ -163,10 +177,11 @@ pub fn open37(path: &Path) -> Result<(Info, Doc), Error> {
             Doc::Photo(im)
         }
         Kind::Video => {
-            let v = f37::video::Video::open(packed)?;
+            let mut v = f37::video::Video::open(packed)?;
             (i.what, i.w, i.h, i.sound, i.secs) = (What::Video, v.w, v.h, v.audio.is_some(), v.seconds());
             i.fps = ((v.fps * 1000.0).round() as i64, 1000);
-            Doc::Video(v)
+            let sound = v.audio.take().map(|audio| Track { sr: audio.sr, audio, pcm: OnceLock::new() });
+            Doc::Video { video: v, sound }
         }
         _ => {
             let (pcm, sr) = f37::decode_pcm(&h, &f37::read_file(&data)?.1)?;
@@ -228,7 +243,8 @@ pub fn read_photo(path: &Path, info: &Info) -> Result<(Vec<u8>, usize, usize), E
 
 #[derive(Clone, Debug)]
 pub struct Opts {
-    pub quality: f64,
+    /// None - звична для цього виду: фото 75, відео 50.
+    pub quality: Option<f64>,
     /// Найбільша висота відео; 0 - як є.
     pub height: usize,
     /// Ловити рух камери.
@@ -239,8 +255,12 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { quality: 50.0, height: 0, motion: true, seconds: None }
+        Opts { quality: None, height: 0, motion: true, seconds: None }
     }
+}
+
+pub fn default_quality(w: What) -> f64 {
+    if w == What::Photo { 75.0 } else { 50.0 }
 }
 
 /// `пісня.mp3` -> `пісня.37`; зайняті імена не чіпає: `пісня-2.37`.
@@ -286,12 +306,13 @@ pub fn convert(
         return Err("вхід і вихід - той самий файл".into());
     }
     let info = probe(input)?;
+    let quality = o.quality.unwrap_or(default_quality(info.what)).clamp(1.0, 100.0);
     let t0 = std::time::Instant::now();
     progress(0.0);
     let (bytes, more) = match info.what {
         What::Photo => {
             let (rgb, w, h) = read_photo(input, &info)?;
-            let im = Image::analyze(&rgb, w, h, o.quality);
+            let im = Image::analyze(&rgb, w, h, quality);
             let mut wr = f37::tokens::Writer::default();
             im.write(&mut wr);
             progress(0.5);
@@ -310,7 +331,7 @@ pub fn convert(
             }
             let secs = o.seconds.map_or(info.secs, |s| s.min(info.secs)).max(1e-3);
             let limit = o.seconds.map_or(usize::MAX, |s| (s * info.fps_f()).ceil() as usize);
-            let mut enc = Encoder::new(w, h, info.fps, o.quality, o.motion);
+            let mut enc = Encoder::new(w, h, info.fps, quality, o.motion);
             for f in Frames::open(input, 0.0, w, h, info.fps)?.take(limit) {
                 if stop.load(Ordering::Relaxed) {
                     return Err("зупинено".into());
@@ -340,4 +361,35 @@ pub fn convert(
     progress(1.0);
     let n = bytes.len() as u64;
     Ok(format!("{} -> {}, {more}, {:.1} с роботи", size(info.bytes), size(n), t0.elapsed().as_secs_f64()))
+}
+
+/// Будь-який файл: опис і, якщо це .37, вміст.
+pub fn open(path: &Path) -> Result<(Info, Option<Doc>), Error> {
+    if is37(path) { open37(path).map(|(i, d)| (i, Some(d))) } else { Ok((probe(path)?, None)) }
+}
+
+/// Фото у межах max (для показу).
+pub fn show_photo(path: &Path, info: &Info, doc: Option<&Doc>, max: (usize, usize)) -> Result<(Vec<u8>, usize, usize), Error> {
+    let (w, h) = crate::player::fit(info.w, info.h, max.0, max.1);
+    if let Some(Doc::Photo(im)) = doc {
+        return Ok((im.render(w, h), w, h));
+    }
+    let (rgb, sw, sh) = read_photo(path, info)?;
+    let (w, h) = crate::player::fit(sw, sh, max.0, max.1);
+    if (w, h) == (sw, sh) {
+        return Ok((rgb, w, h));
+    }
+    // Середнє по площі: просто й без драбинок.
+    let mut out = vec![0u8; w * h * 3];
+    for y in 0..h {
+        let (y0, y1) = (y * sh / h, ((y + 1) * sh / h).max(y * sh / h + 1));
+        for x in 0..w {
+            let (x0, x1) = (x * sw / w, ((x + 1) * sw / w).max(x * sw / w + 1));
+            for c in 0..3 {
+                let s: u32 = (y0..y1).flat_map(|yy| (x0..x1).map(move |xx| (yy * sw + xx) * 3 + c)).map(|i| rgb[i] as u32).sum();
+                out[(y * w + x) * 3 + c] = (s / ((y1 - y0) * (x1 - x0)) as u32) as u8;
+            }
+        }
+    }
+    Ok((out, w, h))
 }

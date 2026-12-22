@@ -6,3 +6,8 @@ description = "Відкриває відео, фото й звук і перет
 
 [dependencies]
 f37 = { path = "../f37" }
+cpal = "0.16"
+crossterm = "0.28"
+eframe = { version = "0.31", default-features = false, features = ["glow", "wayland", "x11"] }
+ratatui = "0.29"
+rfd = "0.15"

@@ -1,0 +1,411 @@
+//! Плеєр: один для вікна і для термінала. Годинник - звук; якщо відео не встигає, чекаємо на нього.
+
+use crate::media::{Doc, Frames, Info, What};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use f37::Error;
+use std::collections::{BTreeMap, VecDeque};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+/// Звук у пам'яті програми: стерео f32, частота пристрою.
+#[derive(Default)]
+struct Ring {
+    q: VecDeque<[f32; 2]>,
+    /// Джерело закінчилось: далі тиша, але годинник іде.
+    over: bool,
+    /// Скільки семплів уже пішло в колонки.
+    played: u64,
+    hold: bool,
+}
+
+impl Ring {
+    fn next(&mut self) -> [f32; 2] {
+        if self.hold {
+            return [0.0; 2];
+        }
+        match self.q.pop_front() {
+            Some(s) => {
+                self.played += 1;
+                s
+            }
+            None => {
+                self.played += self.over as u64;
+                [0.0; 2]
+            }
+        }
+    }
+}
+
+type Shared = Arc<(Mutex<Ring>, Condvar)>;
+type FrameMap = Arc<(Mutex<BTreeMap<usize, Vec<u8>>>, Condvar)>;
+
+/// Одне безперервне програвання; перемотка створює нове.
+struct Session {
+    stop: Arc<AtomicBool>,
+    /// ffmpeg віддав усі кадри (їх буває менше, ніж обіцяє тривалість).
+    over: Arc<AtomicBool>,
+    ring: Shared,
+    frames: FrameMap,
+    from: f64,
+    _stream: Option<cpal::Stream>,
+    rate: u32,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.stop.store(true, Relaxed);
+        self.ring.1.notify_all();
+        self.frames.1.notify_all();
+    }
+}
+
+pub struct Player {
+    path: PathBuf,
+    info: Info,
+    doc: Option<Arc<Doc>>,
+    /// Розмір кадрів, які віддаємо.
+    pub w: usize,
+    pub h: usize,
+    session: Option<Session>,
+    paused: bool,
+    shown: Option<usize>,
+    volume: f32,
+}
+
+/// Вписує w×h у межі, парні розміри.
+pub fn fit(w: usize, h: usize, mw: usize, mh: usize) -> (usize, usize) {
+    let k = (mw as f64 / w as f64).min(mh as f64 / h as f64).min(1.0);
+    let f = |v: usize| (((v as f64 * k) as usize) & !1).max(2);
+    (f(w), f(h))
+}
+
+struct Pipe(Child);
+impl Drop for Pipe {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Player {
+    /// `max` - межа розміру кадрів. Стоїть на паузі, поки не викликати `play`.
+    pub fn new(path: &Path, info: &Info, doc: Option<Arc<Doc>>, max: (usize, usize)) -> Player {
+        let (w, h) = if info.what == What::Video { fit(info.w, info.h, max.0, max.1) } else { (0, 0) };
+        let mut p = Player {
+            path: path.into(),
+            info: info.clone(),
+            doc,
+            w,
+            h,
+            session: None,
+            paused: true,
+            shown: None,
+            volume: 1.0,
+        };
+        p.seek(0.0);
+        p
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+    pub fn pos(&self) -> f64 {
+        let Some(s) = &self.session else { return 0.0 };
+        (s.from + s.ring.0.lock().unwrap().played as f64 / s.rate as f64).min(self.info.secs)
+    }
+    pub fn ended(&self) -> bool {
+        self.pos() >= self.info.secs - 1e-3
+    }
+    pub fn toggle(&mut self) {
+        if self.paused && self.ended() {
+            self.seek(0.0);
+        }
+        self.paused = !self.paused;
+    }
+
+    pub fn seek(&mut self, t: f64) {
+        let t = t.clamp(0.0, (self.info.secs - 0.05).max(0.0));
+        self.session = None;
+        self.shown = None;
+        let stop = Arc::new(AtomicBool::new(false));
+        let over = Arc::new(AtomicBool::new(false));
+        let ring: Shared = Arc::new((Mutex::new(Ring { hold: true, over: !self.info.sound, ..Default::default() }), Condvar::new()));
+        let frames: FrameMap = Default::default();
+        let (stream, rate) = if self.info.sound { speaker(&ring, self.volume) } else { None }.map_or((None, 48000), |(s, r)| (Some(s), r));
+        if stream.is_none() {
+            silent_clock(ring.clone(), stop.clone(), rate);
+        }
+        if self.info.sound {
+            self.feed_sound(t, rate, ring.clone(), stop.clone());
+        }
+        if self.info.what == What::Video {
+            self.feed_frames(t, frames.clone(), stop.clone(), over.clone());
+        }
+        self.session = Some(Session { stop, over, ring, frames, from: t, _stream: stream, rate });
+    }
+
+    fn feed_sound(&self, t: f64, rate: u32, ring: Shared, stop: Arc<AtomicBool>) {
+        // Не більше двох секунд наперед.
+        let push = move |s: &[[f32; 2]]| -> bool {
+            let mut r = ring.0.lock().unwrap();
+            while r.q.len() > rate as usize * 2 && !stop.load(Relaxed) {
+                r = ring.1.wait_timeout(r, Duration::from_millis(100)).unwrap().0;
+            }
+            r.q.extend(s);
+            r.over = s.is_empty();
+            !stop.load(Relaxed)
+        };
+        let (doc, path) = (self.doc.clone(), self.path.clone());
+        std::thread::spawn(move || {
+            if let Some(doc) = doc {
+                let made;
+                let (pcm, sr): (&[f32], u32) = match &*doc {
+                    Doc::Sound(p, sr) => (p, *sr),
+                    Doc::Video { sound: Some(s), .. } => {
+                        made = s.pcm();
+                        (made, s.sr)
+                    }
+                    _ => (&[], 1),
+                };
+                let mut i = (t * rate as f64) as usize;
+                loop {
+                    let part: Vec<[f32; 2]> = (i..i + 4096)
+                        .map_while(|i| {
+                            let x = i as f64 * sr as f64 / rate as f64;
+                            let (k, f) = (x as usize, x.fract() as f32);
+                            let (a, b) = (*pcm.get(k)?, *pcm.get(k + 1)?);
+                            Some([a + (b - a) * f; 2])
+                        })
+                        .collect();
+                    i += part.len();
+                    if !push(&part) || part.is_empty() {
+                        break;
+                    }
+                }
+                return;
+            }
+            let child = Command::new("ffmpeg")
+                .args(["-v", "error", "-ss", &format!("{t:.3}"), "-i"])
+                .arg(&path)
+                .args(["-vn", "-ac", "2", "-ar", &rate.to_string(), "-f", "f32le", "-"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .stdout(Stdio::piped())
+                .spawn();
+            if let Ok(c) = child {
+                let mut c = Pipe(c);
+                let mut b = vec![0u8; 8 * 4096];
+                let out = c.0.stdout.as_mut().unwrap();
+                let mut have = 0;
+                while let Ok(n @ 1..) = out.read(&mut b[have..]) {
+                    have += n;
+                    let whole = have / 8 * 8;
+                    let f = |c: &[u8]| f32::from_le_bytes(c.try_into().unwrap());
+                    let s: Vec<[f32; 2]> = b[..whole].chunks_exact(8).map(|c| [f(&c[..4]), f(&c[4..])]).collect();
+                    b.copy_within(whole..have, 0);
+                    have -= whole;
+                    if !s.is_empty() && !push(&s) {
+                        return;
+                    }
+                }
+            }
+            push(&[]);
+        });
+    }
+
+    fn feed_frames(&self, t: f64, frames: FrameMap, stop: Arc<AtomicBool>, over: Arc<AtomicBool>) {
+        let (w, h, fps) = (self.w, self.h, self.info.fps);
+        let first = (t * self.info.fps_f()) as usize;
+        let Some(doc) = self.doc.clone() else {
+            let path = self.path.clone();
+            std::thread::spawn(move || {
+                let Ok(src) = Frames::open(&path, first as f64 * fps.1 as f64 / fps.0 as f64, w, h, fps) else {
+                    over.store(true, Relaxed);
+                    return;
+                };
+                for (i, f) in src.enumerate() {
+                    let mut m = frames.0.lock().unwrap();
+                    while m.len() > 40 && !stop.load(Relaxed) {
+                        m = frames.1.wait_timeout(m, Duration::from_millis(100)).unwrap().0;
+                    }
+                    if stop.load(Relaxed) {
+                        return;
+                    }
+                    m.insert(first + i, f);
+                }
+                over.store(true, Relaxed);
+            });
+            return;
+        };
+        let Doc::Video { video, .. } = &*doc else { return };
+        // Кілька шматків готуються одночасно: розпаковка шматка однопотокова.
+        let next = Arc::new(AtomicUsize::new(video.segment_of(first)));
+        for _ in 0..4 {
+            let (doc, next, frames, stop) = (doc.clone(), next.clone(), frames.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let Doc::Video { video, .. } = &*doc else { return };
+                loop {
+                    let s = next.fetch_add(1, Relaxed);
+                    if s >= video.segments() || stop.load(Relaxed) {
+                        return;
+                    }
+                    {
+                        // Не далі ніж на чотири шматки від того, що зараз на екрані.
+                        let mut m = frames.0.lock().unwrap();
+                        while !stop.load(Relaxed)
+                            && m.keys().next().is_some_and(|&k| video.segment_of(k) + 4 <= s)
+                        {
+                            m = frames.1.wait_timeout(m, Duration::from_millis(100)).unwrap().0;
+                        }
+                    }
+                    if stop.load(Relaxed) {
+                        return;
+                    }
+                    let from = video.starts[s];
+                    let list = video
+                        .render(s, w, h)
+                        .unwrap_or_else(|_| vec![vec![0; w * h * 3]; video.starts[s + 1] - from]);
+                    let mut m = frames.0.lock().unwrap();
+                    m.extend(list.into_iter().enumerate().map(|(i, f)| (from + i, f)).filter(|f| f.0 >= first));
+                }
+            });
+        }
+    }
+
+    /// Викликати часто. Новий кадр, якщо час його показати; заодно керує паузою.
+    pub fn tick(&mut self) -> Option<Vec<u8>> {
+        if !self.paused && self.ended() {
+            self.paused = true;
+        }
+        let pos = self.pos();
+        let s = self.session.as_ref()?;
+        let mut out = None;
+        let mut wait = false;
+        if self.info.what == What::Video {
+            let total = (self.info.secs * self.info.fps_f()).round() as usize;
+            let want = (pos * self.info.fps_f() + 1e-6) as usize;
+            let mut m = s.frames.0.lock().unwrap();
+            // Останній кадр, чий час уже настав; для першого показу - будь-який найперший.
+            let pick = m.range(..=want).next_back().map(|k| *k.0);
+            let pick = pick.or_else(|| if self.shown.is_none() { m.keys().next().copied() } else { None });
+            if let Some(k) = pick {
+                let later = m.split_off(&(k + 1));
+                out = m.remove(&k);
+                *m = later;
+                self.shown = Some(k);
+                s.frames.1.notify_all();
+            }
+            // Кадру на цей час ще нема: чекаємо, а не перескакуємо.
+            let late = self.shown.is_none_or(|k| k < want && k + 1 < total);
+            wait = pick.is_none() && late && !s.over.load(Relaxed);
+        }
+        let mut r = s.ring.0.lock().unwrap();
+        r.hold = self.paused || wait || (r.q.is_empty() && !r.over);
+        s.ring.1.notify_all();
+        out
+    }
+}
+
+/// Колонки. None - пристрою нема.
+fn speaker(ring: &Shared, volume: f32) -> Option<(cpal::Stream, u32)> {
+    let dev = cpal::default_host().default_output_device()?;
+    let cfg = dev.default_output_config().ok()?;
+    let (rate, ch) = (cfg.sample_rate().0, cfg.channels() as usize);
+    let ring = ring.clone();
+    let stream = dev
+        .build_output_stream(
+            &cfg.into(),
+            move |out: &mut [f32], _| {
+                let mut r = ring.0.lock().unwrap();
+                for f in out.chunks_mut(ch) {
+                    let s = r.next();
+                    f.iter_mut().enumerate().for_each(|(i, o)| *o = if i < 2 { s[i] * volume } else { 0.0 });
+                }
+                ring.1.notify_all();
+            },
+            |_| {},
+            None,
+        )
+        .ok()?;
+    stream.play().ok()?;
+    Some((stream, rate))
+}
+
+/// Годинник, коли звуку або колонок нема: з'їдає семпли з тією ж швидкістю.
+fn silent_clock(ring: Shared, stop: Arc<AtomicBool>, rate: u32) {
+    std::thread::spawn(move || {
+        let t0 = std::time::Instant::now();
+        let mut done = 0u64;
+        while !stop.load(Relaxed) {
+            std::thread::sleep(Duration::from_millis(5));
+            let now = (t0.elapsed().as_secs_f64() * rate as f64) as u64;
+            let mut r = ring.0.lock().unwrap();
+            (done..now).for_each(|_| {
+                r.next();
+            });
+            done = now;
+            ring.1.notify_all();
+        }
+    });
+}
+
+/// Обриси гучності 0..1 для малюнка звуку, `n` стовпчиків.
+pub fn shape(path: &Path, doc: Option<&Doc>, n: usize) -> Result<Vec<f32>, Error> {
+    let own;
+    let x: &[f32] = match doc {
+        Some(Doc::Sound(p, _)) => p,
+        _ => {
+            let out = Command::new("ffmpeg")
+                .args(["-v", "error", "-i"])
+                .arg(path)
+                .args(["-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "-"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()?;
+            own = out.stdout.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>();
+            &own
+        }
+    };
+    let step = x.len().div_ceil(n).max(1);
+    let mut v: Vec<f32> = x.chunks(step).map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt()).collect();
+    let top = v.iter().cloned().fold(1e-6, f32::max);
+    v.iter_mut().for_each(|s| *s /= top);
+    Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Програє весь .37 без колонок і звіряє, що кадри йдуть по порядку й не губляться.
+    #[test]
+    fn plays_every_frame_in_order() {
+        let (w, h, n) = (64usize, 48usize, 90usize);
+        let mut e = f37::video::Encoder::new(w, h, (30, 1), 60.0, false);
+        // яскравість кадру - це його номер
+        (0..n).for_each(|i| e.push(vec![(20 + i * 2) as u8; w * h * 3]));
+        let path = std::env::temp_dir().join(format!("ffmpeg37-test-{}.37", std::process::id()));
+        std::fs::write(&path, e.finish(None).0).unwrap();
+        let (info, doc) = crate::media::open37(&path).unwrap();
+        assert!((info.secs - 3.0).abs() < 1e-6 && !info.sound);
+        let mut p = Player::new(&path, &info, Some(Arc::new(doc)), (w, h));
+        p.toggle();
+        let (mut seen, t0) = (vec![], std::time::Instant::now());
+        while !p.paused() && t0.elapsed().as_secs() < 20 {
+            if let Some(f) = p.tick() {
+                seen.push((f[0] as i32 - 20) / 2);
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert!(p.ended(), "не дійшло до кінця: {:.2} с", p.pos());
+        assert!(seen.windows(2).all(|w| w[0] <= w[1] + 1), "кадри навперемін: {seen:?}");
+        assert!(seen.len() > n * 8 / 10, "показано лише {} з {n}", seen.len());
+        p.seek(1.5);
+        assert!((p.pos() - 1.5).abs() < 0.01);
+    }
+}
