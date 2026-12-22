@@ -11,7 +11,7 @@
 
 pub mod dct;
 
-use crate::consts::ConstCompiler;
+use crate::tokens::Writer;
 use crate::eval::{EvalError, Value};
 use crate::expr::{Node, Op, Program};
 use dct::Dct;
@@ -36,10 +36,10 @@ pub struct Image {
 }
 
 /// Крок округлення ділиться на 37: δ = k/37.
-const DELTA_DEN: i64 = 37;
+pub(crate) const DELTA_DEN: i64 = 37;
 
 /// Якість 1..100 -> (k для світла, k для кольору). Шкала як у JPEG: 50 - база, 100 - майже без втрат.
-fn deltas(quality: f64) -> (i64, i64) {
+pub(crate) fn deltas(quality: f64) -> (i64, i64) {
     let q = quality.clamp(1.0, 100.0);
     let s = if q < 50.0 { 50.0 / q } else { (100.0 - q) / 50.0 };
     let k = |base: f64| ((base * s).max(0.6) * DELTA_DEN as f64).round() as i64;
@@ -47,7 +47,7 @@ fn deltas(quality: f64) -> (i64, i64) {
 }
 
 /// κ: у світла 37/37, у кольорових шарів 73/37.
-fn kappa(plane: usize) -> (Node, f64) {
+pub(crate) fn kappa(plane: usize) -> (Node, f64) {
     let top = if plane == 0 { Node::N37 } else { Node::N73 };
     (Node::bin(Op::Div, top, Node::N37), if plane == 0 { 1.0 } else { 73.0 / 37.0 })
 }
@@ -118,29 +118,39 @@ impl Image {
         out
     }
 
-    pub fn to_program(&self, cc: &mut ConstCompiler) -> Program {
-        let planes = self
-            .planes
-            .iter()
-            .enumerate()
-            .map(|(c, p)| {
-                let rows = p.rows.iter().map(|row| {
-                    let mut next = 0u32;
-                    let mut items = Vec::with_capacity(row.len() * 2);
-                    for &(u, n) in row {
-                        items.push(cc.int((u - next) as i64));
-                        items.push(cc.int(n as i64));
-                        next = u + 1;
-                    }
-                    Node::List(items)
-                });
-                let rows = Node::List(rows.collect());
-                let delta = cc.ratio((p.delta * DELTA_DEN as f64).round() as i64, DELTA_DEN);
-                Node::List(vec![delta, kappa(c).0, rows])
-            })
-            .collect();
-        let root = Node::op(Op::Image, vec![cc.int(self.w as i64), cc.int(self.h as i64), Node::List(planes)]);
-        Program { pool: vec![], root }
+    pub fn write(&self, o: &mut Writer) {
+        o.open(); // порожній пул
+        o.close();
+        o.op(Op::Image);
+        o.int(self.w as i64);
+        o.int(self.h as i64);
+        o.open();
+        for (c, p) in self.planes.iter().enumerate() {
+            o.open();
+            o.ratio((p.delta * DELTA_DEN as f64).round() as i64, DELTA_DEN);
+            o.node(&kappa(c).0);
+            o.open();
+            for row in &p.rows {
+                o.open();
+                let mut next = 0u32;
+                for &(u, n) in row {
+                    o.int((u - next) as i64);
+                    o.int(n as i64);
+                    next = u + 1;
+                }
+                o.close();
+            }
+            o.close();
+            o.close();
+        }
+        o.close();
+    }
+
+    /// Дерево - для показу формули.
+    pub fn to_program(&self) -> Program {
+        let mut o = Writer::default();
+        self.write(&mut o);
+        Program::from_nibbles(&o.out).expect("щойно записане читається")
     }
 
     pub fn from_value(v: &Value) -> Result<Image, EvalError> {
@@ -189,7 +199,7 @@ impl Image {
     }
 }
 
-fn c0(k: usize) -> f64 {
+pub(crate) fn c0(k: usize) -> f64 {
     if k == 0 { 1.0 } else { std::f64::consts::SQRT_2 }
 }
 
@@ -198,13 +208,13 @@ fn step(u: usize, v: usize, w: usize, h: usize, delta: f64, kappa: f64) -> f64 {
     delta * (kappa * rho).exp()
 }
 
-fn to_ycc(p: &[u8]) -> [f32; 3] {
+pub(crate) fn to_ycc(p: &[u8]) -> [f32; 3] {
     let [r, g, b] = [p[0] as f32, p[1] as f32, p[2] as f32];
     let y = 0.299 * r + 0.587 * g + 0.114 * b;
     [y, (b - y) / 1.772, (r - y) / 1.402]
 }
 
-fn to_rgb([y, b, r]: [f32; 3]) -> [u8; 3] {
+pub(crate) fn to_rgb([y, b, r]: [f32; 3]) -> [u8; 3] {
     [y + 1.402 * r, y - 0.344_136 * b - 0.714_136 * r, y + 1.772 * b].map(|v| v.round().clamp(0.0, 255.0) as u8)
 }
 
@@ -216,6 +226,7 @@ pub fn psnr(a: &[u8], b: &[u8]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::consts::ConstCompiler;
     use crate::header::{CODEC_IMAGE_COS, Kind};
 
     fn sample(w: usize, h: usize) -> Vec<u8> {
@@ -236,7 +247,7 @@ mod tests {
         let mut last = (0usize, 0.0f64);
         for q in [5.0, 50.0, 90.0, 100.0] {
             let im = Image::analyze(&src, w, h, q);
-            let prog = im.to_program(&mut ConstCompiler::new(9));
+            let prog = im.to_program();
             let file = crate::write_file(Kind::Image, CODEC_IMAGE_COS, &prog);
             let (head, back) = crate::read_file(&file).unwrap();
             assert_eq!(head.kind, Kind::Image);
@@ -253,7 +264,7 @@ mod tests {
     #[test]
     fn only_37_and_73_in_text() {
         let im = Image::analyze(&sample(40, 30), 40, 30, 60.0);
-        let text = im.to_program(&mut ConstCompiler::new(9)).to_string();
+        let text = im.to_program().to_string();
         let bad = text.split(|c: char| !c.is_ascii_digit()).filter(|s| !matches!(*s, "" | "37" | "73")).count();
         assert_eq!(bad, 0);
     }

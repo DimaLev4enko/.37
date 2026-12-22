@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["f37", "f37-macro"]
+members = ["f37", "f37-macro", "ffmpeg37"]
 
 [profile.release]
 debug = false

@@ -12,7 +12,9 @@ pub mod io;
 pub mod pack;
 pub mod parse;
 pub mod refs;
+pub mod tokens;
 pub mod typeset;
+pub mod video;
 
 use expr::{Node, Op, Program};
 use header::{FLAG_DATA_CRC, FLAG_PACK, FLAG_ZSTD, Header, Kind};
@@ -25,7 +27,7 @@ pub fn decode_pcm(h: &Header, p: &Program) -> Result<(Vec<f32>, u32), Error> {
             Ok((audio::synth::render(&a), a.sr))
         }
         Kind::Formula => render_formula(p),
-        Kind::Image => Err("це картинка, а не звук".into()),
+        Kind::Image | Kind::Video => Err("це не звук".into()),
         k => Err(format!("тип «{}» ще не вмію", k.name()).into()),
     }
 }
@@ -52,33 +54,36 @@ pub fn render_formula(p: &Program) -> Result<(Vec<f32>, u32), Error> {
 
 pub type Error = Box<dyn std::error::Error>;
 
-/// Збирає повний файл: заголовок + (zstd) байткод + CRC даних.
+/// Збирає повний файл: заголовок + стиснуті токени + CRC даних.
 pub fn write_file(kind: Kind, codec: u8, prog: &Program) -> Vec<u8> {
-    let raw = prog.to_bytes();
-    let packed = zstd::encode_all(&raw[..], 19).expect("zstd у пам'ять");
-    // Маленькі формули zstd лише роздуває.
-    let own = pack::pack(&prog.to_nibbles());
-    // Беремо найменше з трьох.
-    let (mut data, flags) = [(raw, 0), (packed, FLAG_ZSTD), (own, FLAG_PACK)]
-        .into_iter()
-        .min_by_key(|q| q.0.len())
-        .map(|(d, f)| (d, f | FLAG_DATA_CRC))
-        .unwrap();
+    write_tokens(kind, codec, &prog.to_nibbles())
+}
+
+/// Те саме з готових токенів.
+pub fn write_tokens(kind: Kind, codec: u8, nib: &[u8]) -> Vec<u8> {
+    write_packed(kind, codec, pack::pack(nib))
+}
+
+/// Те саме з уже стиснутих блоків `pack`.
+pub fn write_packed(kind: Kind, codec: u8, mut data: Vec<u8>) -> Vec<u8> {
     data.extend_from_slice(&crc32fast::hash(&data).to_le_bytes());
-    let h = Header::new(kind, codec, flags, data.len() as u64);
+    let h = Header::new(kind, codec, FLAG_PACK | FLAG_DATA_CRC, data.len() as u64);
     let mut out = h.to_bytes().to_vec();
     out.extend_from_slice(&data);
     out
 }
 
-/// Читає файл: перевіряє заголовок, CRC, розпаковує і розбирає дерево.
+/// Читає файл і розбирає дерево.
 pub fn read_file(bytes: &[u8]) -> Result<(Header, Program), Error> {
+    let (h, nib) = read_tokens(bytes)?;
+    Ok((h, Program::from_nibbles(&nib)?))
+}
+
+/// Перевіряє заголовок і CRC. Повертає ще стиснуті дані.
+pub fn read_data(bytes: &[u8]) -> Result<(Header, &[u8]), Error> {
     let h = Header::parse(bytes)?;
-    match h.kind {
-        Kind::Video | Kind::Container => {
-            return Err(format!("тип «{}» зарезервовано, ще не вмію", h.kind.name()).into());
-        }
-        Kind::Audio | Kind::Formula | Kind::Image => {}
+    if h.kind == Kind::Container {
+        return Err(format!("тип «{}» зарезервовано, ще не вмію", h.kind.name()).into());
     }
     let start = h.header_len as usize;
     let end = start.checked_add(h.data_len as usize).ok_or("завелика довжина даних")?;
@@ -90,10 +95,16 @@ pub fn read_file(bytes: &[u8]) -> Result<(Header, Program), Error> {
         }
         data = body;
     }
+    Ok((h, data))
+}
+
+/// Перевіряє файл і розпаковує токени. Дерево не будується.
+pub fn read_tokens(bytes: &[u8]) -> Result<(Header, Vec<u8>), Error> {
+    let (h, data) = read_data(bytes)?;
     if h.flags & FLAG_PACK != 0 {
         let nib = pack::unpack(data).ok_or("токени обірвалися")?;
-        return Ok((h, Program::from_nibbles(&nib)?));
+        return Ok((h, nib));
     }
     let raw = if h.flags & FLAG_ZSTD != 0 { zstd::decode_all(data)? } else { data.to_vec() };
-    Ok((h, Program::from_bytes(&raw)?))
+    Ok((h, raw.iter().flat_map(|b| [b >> 4, b & 0xF]).collect()))
 }

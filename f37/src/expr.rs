@@ -48,6 +48,8 @@ pub enum Op {
     Wave,
     /// image(W, H, [шари]) - корінь кодека картинки (див. `image`).
     Image,
+    /// video(W, H, кадрів/с, [шматки], звук) - корінь кодека відео (див. `video`).
+    Video,
 }
 
 const MAIN_OPS: [(u8, Op); 8] = [
@@ -77,22 +79,36 @@ const EXT_OPS: [(u8, Op); 15] = [
     (0xC, Op::Noise),
     (0xD, Op::Wave),
     (0xE, Op::Image),
-    // 0xF - запас: вхід у наступну таблицю операцій (відео тощо).
 ];
 
-const T_37: u8 = 0x0;
-const T_73: u8 = 0x1;
+/// EXT F: ще одна таблиця, код операції - третій nibble.
+const EXT2_OPS: [(u8, Op); 1] = [(0x0, Op::Video)];
+pub(crate) const T_EXT2: u8 = 0xF;
+
+pub(crate) const T_37: u8 = 0x0;
+pub(crate) const T_73: u8 = 0x1;
 const T_T: u8 = 0xA;
 pub(crate) const T_EXT: u8 = 0xB;
 pub(crate) const T_REF: u8 = 0xC;
 pub(crate) const T_LIST: u8 = 0xD;
 pub(crate) const T_END: u8 = 0xE;
-const T_PAD: u8 = 0xF;
+pub(crate) const T_PAD: u8 = 0xF;
 
-/// Скільки аргументів іде за токеном операції (`ext` - це другий nibble розширеної).
-pub(crate) fn token_arity(t: u8, ext: bool) -> usize {
-    let table: &[(u8, Op)] = if ext { &EXT_OPS } else { &MAIN_OPS };
-    table.iter().find(|q| q.0 == t).map_or(0, |q| q.1.arity())
+/// Операція за токеном: `ext` 0 - звичайний, 1 - після EXT, 2 - після EXT F.
+pub(crate) fn token_op(t: u8, ext: u8) -> Option<Op> {
+    let table: &[(u8, Op)] = [&MAIN_OPS[..], &EXT_OPS, &EXT2_OPS][ext as usize];
+    table.iter().find(|q| q.0 == t).map(|q| q.1)
+}
+
+pub(crate) fn emit_op(op: Op, out: &mut Vec<u8>) {
+    let find = |t: &[(u8, Op)]| t.iter().find(|q| q.1 == op).map(|q| q.0);
+    if let Some(c) = find(&MAIN_OPS) {
+        out.push(c);
+    } else if let Some(c) = find(&EXT_OPS) {
+        out.extend([T_EXT, c]);
+    } else {
+        out.extend([T_EXT, T_EXT2, find(&EXT2_OPS).expect("op без коду")]);
+    }
 }
 
 impl Op {
@@ -100,6 +116,7 @@ impl Op {
         match self {
             Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow | Op::Mod => 2,
             Op::Audio => 6,
+            Op::Video => 5,
             Op::Osc | Op::Wave | Op::Image => 3,
             Op::Noise => 2,
             _ => 1,
@@ -124,13 +141,14 @@ impl Op {
             Op::Noise => "noise",
             Op::Wave => "wave",
             Op::Image => "image",
+            Op::Video => "video",
             Op::Sqrt => "√",
             _ => return None,
         })
     }
 
     pub fn from_func_name(s: &str) -> Option<Op> {
-        let all = EXT_OPS.iter().map(|&(_, o)| o).chain([Op::Sqrt]);
+        let all = EXT_OPS.iter().chain(&EXT2_OPS).map(|&(_, o)| o).chain([Op::Sqrt]);
         let alias = match s {
             "sqrt" => Some(Op::Sqrt),
             "acos" => Some(Op::Acos),
@@ -170,8 +188,9 @@ impl Node {
         match self {
             Node::N37 | Node::N73 | Node::T => 1,
             Node::Op(op, args) => {
-                let head = if MAIN_OPS.iter().any(|&(_, o)| o == *op) { 1 } else { 2 };
-                head + args.iter().map(Node::cost).sum::<usize>()
+                let mut head = Vec::new();
+                emit_op(*op, &mut head);
+                head.len() + args.iter().map(Node::cost).sum::<usize>()
             }
             Node::List(items) => 2 + items.iter().map(Node::cost).sum::<usize>(),
             Node::Ref(i) => refs::cost(*i),
@@ -219,19 +238,13 @@ impl std::error::Error for DecodeError {}
 
 // ---------- запис ----------
 
-fn emit(n: &Node, out: &mut Vec<u8>) {
+pub(crate) fn emit(n: &Node, out: &mut Vec<u8>) {
     match n {
         Node::N37 => out.push(T_37),
         Node::N73 => out.push(T_73),
         Node::T => out.push(T_T),
         Node::Op(op, args) => {
-            if let Some(&(c, _)) = MAIN_OPS.iter().find(|&&(_, o)| o == *op) {
-                out.push(c);
-            } else {
-                let &(c, _) = EXT_OPS.iter().find(|&&(_, o)| o == *op).expect("op без коду");
-                out.push(T_EXT);
-                out.push(c);
-            }
+            emit_op(*op, out);
             for a in args {
                 emit(a, out);
             }
@@ -325,8 +338,11 @@ impl Reader<'_> {
             T_73 => Node::N73,
             T_T => Node::T,
             T_EXT => {
-                let c = self.next()?;
-                let &(_, op) = EXT_OPS.iter().find(|&&(k, _)| k == c).ok_or(DecodeError::BadToken(c))?;
+                let (mut c, mut ext) = (self.next()?, 1);
+                if c == T_EXT2 {
+                    (c, ext) = (self.next()?, 2);
+                }
+                let op = token_op(c, ext).ok_or(DecodeError::BadToken(c))?;
                 self.args(op, depth)?
             }
             T_REF => {

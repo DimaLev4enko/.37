@@ -67,7 +67,12 @@ fn transpose(a: &[f32], w: usize) -> Vec<f32> {
 }
 
 fn rows(a: &mut [f32], d: &Dct, f: impl Fn(&Dct, &mut [f32], &mut Vec<Complex32>) + Sync) {
-    a.par_chunks_exact_mut(d.n).for_each_init(Vec::new, |b, r| f(d, r, b));
+    a.par_chunks_exact_mut(d.n).for_each_init(Vec::new, |b, r| {
+        // Рядок без хвиль лишається нулем, а таких на відео більшість.
+        if r.iter().any(|&v| v != 0.0) {
+            f(d, r, b)
+        }
+    });
 }
 
 fn both(a: &[f32], dw: &Dct, dh: &Dct, f: impl Fn(&Dct, &mut [f32], &mut Vec<Complex32>) + Sync + Copy) -> Vec<f32> {

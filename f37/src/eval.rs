@@ -77,6 +77,29 @@ pub fn apply(op: Op, a: &[f64]) -> f64 {
     }
 }
 
+/// Операція над уже обчисленими аргументами.
+pub(crate) fn apply_values(op: Op, vals: Vec<Value>) -> Result<Value, EvalError> {
+    Ok(match op {
+        Op::Sum => Value::Num(vals[0].nums()?.iter().sum()),
+        Op::Cumsum => {
+            let mut acc = 0.0;
+            let out = vals[0].list()?.iter().map(|v| {
+                acc += v.num()?;
+                Ok(Value::Num(acc))
+            });
+            Value::List(Rc::new(out.collect::<Result<_, EvalError>>()?))
+        }
+        Op::Audio | Op::Osc | Op::Noise | Op::Wave | Op::Image | Op::Video => Value::Tagged(op, Rc::new(vals)),
+        _ => {
+            let mut xs = [0.0; 2];
+            for (x, v) in xs.iter_mut().zip(&vals) {
+                *x = v.num()?;
+            }
+            Value::Num(apply(op, &xs[..vals.len()]))
+        }
+    })
+}
+
 struct Ctx<'a> {
     pool: &'a [Value],
 }
@@ -91,22 +114,7 @@ impl Ctx<'_> {
             Node::List(items) => Value::List(Rc::new(items.iter().map(|x| self.eval(x)).collect::<Result<_, _>>()?)),
             Node::Op(op, args) => {
                 let vals: Vec<Value> = args.iter().map(|x| self.eval(x)).collect::<Result<_, _>>()?;
-                match op {
-                    Op::Sum => Value::Num(vals[0].nums()?.iter().sum()),
-                    Op::Cumsum => {
-                        let mut acc = 0.0;
-                        let out = vals[0].list()?.iter().map(|v| {
-                            acc += v.num()?;
-                            Ok(Value::Num(acc))
-                        });
-                        Value::List(Rc::new(out.collect::<Result<_, EvalError>>()?))
-                    }
-                    Op::Audio | Op::Osc | Op::Noise | Op::Wave | Op::Image => Value::Tagged(*op, Rc::new(vals)),
-                    _ => {
-                        let xs: Vec<f64> = vals.iter().map(Value::num).collect::<Result<_, _>>()?;
-                        Value::Num(apply(*op, &xs))
-                    }
-                }
+                apply_values(*op, vals)?
             }
         })
     }

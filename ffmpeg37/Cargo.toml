@@ -1,0 +1,8 @@
+[package]
+name = "ffmpeg37"
+version = "0.1.0"
+edition = "2024"
+description = "Відкриває відео, фото й звук і перетворює їх у .37 (назад не можна: .37 ідеальний)"
+
+[dependencies]
+f37 = { path = "../f37" }

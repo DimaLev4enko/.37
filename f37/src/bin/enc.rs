@@ -77,7 +77,7 @@ fn run() -> Result<(), f37::Error> {
         }
         let (rgb, w, h) = f37::io::read_image(input.as_ref())?;
         let im = Image::analyze(&rgb, w, h, quality);
-        let bytes = f37::write_file(Kind::Image, CODEC_IMAGE_COS, &im.to_program(&mut ConstCompiler::default()));
+        let bytes = f37::write_file(Kind::Image, CODEC_IMAGE_COS, &im.to_program());
         std::fs::write(out, &bytes)?;
         let [y, b, r] = im.waves();
         eprintln!(

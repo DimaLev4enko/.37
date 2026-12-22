@@ -58,6 +58,8 @@ pub const CODEC_FORMULA_WAVE: u8 = 37;
 
 /// Картинка: косинусні хвилі через усе фото.
 pub const CODEC_IMAGE_COS: u8 = 37;
+/// Відео: ті самі хвилі, ще й у часі.
+pub const CODEC_VIDEO_COS: u8 = 37;
 
 pub const VERSION: [u8; 2] = [0, 1];
 
