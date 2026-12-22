@@ -11,7 +11,11 @@
       packages.x86_64-linux.default = pkgs.rustPlatform.buildRustPackage {
         pname = "ffmpeg37";
         version = "0.1.0";
-        src = self;
+        # Лише код: правки документації не змушують збирати все наново.
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./.cargo ./f37 ./f37-macro ./ffmpeg37 ];
+        };
         cargoLock.lockFile = ./Cargo.lock;
         cargoBuildFlags = [ "-p" "ffmpeg37" "-p" "f37" ];
         doCheck = false; # тести женуться при розробці
