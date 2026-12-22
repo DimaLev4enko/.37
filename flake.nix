@@ -1,0 +1,28 @@
+{
+  description = "Формат .37 і програма ffmpeg37";
+  # Та сама версія, що в системі ноута, щоб нічого зайвого не качати.
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/6f06d204d8f2d8761d9da78778745974a3216381";
+  outputs = { self, nixpkgs }:
+    let
+      pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      # Це вікно відкриває під час роботи, у самій програмі їх не видно.
+      libs = with pkgs; [ wayland libxkbcommon libGL libx11 libxcursor libxi libxrandr libxcb ];
+    in {
+      packages.x86_64-linux.default = pkgs.rustPlatform.buildRustPackage {
+        pname = "ffmpeg37";
+        version = "0.1.0";
+        src = self;
+        cargoLock.lockFile = ./Cargo.lock;
+        cargoBuildFlags = [ "-p" "ffmpeg37" "-p" "f37" ];
+        doCheck = false; # тести женуться при розробці
+        nativeBuildInputs = with pkgs; [ pkg-config makeWrapper shared-mime-info ];
+        buildInputs = [ pkgs.alsa-lib ];
+        postInstall = ''
+          wrapProgram $out/bin/ffmpeg37 \
+            --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath libs} \
+            --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.ffmpeg ]}
+          sh ffmpeg37/desktop.sh $out/share ffmpeg37
+        '';
+      };
+    };
+}
