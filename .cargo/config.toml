@@ -1,2 +1,6 @@
 [build]
 jobs = 2
+
+# AVX2: обидва комп'ютери Діми (Ryzen 2600X, i7-8550U) його мають, а відео рахується помітно швидше.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=x86-64-v3"]

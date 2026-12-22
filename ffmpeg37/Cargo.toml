@@ -11,3 +11,7 @@ crossterm = "0.28"
 eframe = { version = "0.31", default-features = false, features = ["glow", "wayland", "x11"] }
 ratatui = "0.29"
 rfd = "0.15"
+# перетягування файлів у Wayland: winit його не вміє
+raw-window-handle = "0.6"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"

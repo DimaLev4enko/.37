@@ -288,7 +288,7 @@ pub fn open37(path: &Path) -> Result<(Info, Doc), Error> {
             Doc::Photo(im)
         }
         Kind::Video => {
-            let mut v = f37::video::Video::open(packed)?;
+            let mut v = f37::video::Video::open(h.codec, packed)?;
             (i.what, i.w, i.h, i.secs) = (What::Video, v.w, v.h, v.seconds());
             i.fps = ((v.fps * 1000.0).round() as i64, 1000);
             let voices = std::mem::take(&mut v.tracks).into_iter().map(Voice::new).collect();
@@ -428,7 +428,7 @@ fn encode_tracks(
             let data = std::fs::read(path)?;
             let (h, packed) = f37::read_data(&data)?;
             let tracks = match h.kind {
-                Kind::Video => f37::video::Video::open(packed)?.tracks,
+                Kind::Video => f37::video::Video::open(h.codec, packed)?.tracks,
                 _ => track::read_file(&data)?,
             };
             let mut t = tracks.into_iter().nth(i.stream).ok_or("такої доріжки нема")?;
@@ -543,9 +543,8 @@ pub fn convert(
             }
             let frames = enc.count;
             let t = encode_tracks(&list, Some(secs), o.peaks, stop, &mut |p| progress(0.9 + 0.08 * p))?;
-            let (b, waves, moved) = enc.finish(&t)?;
-            let cam = format!("за камерою їхало {} шматків з {}", moved.0, moved.1);
-            (b, format!("{w}×{h}, кадрів {frames}, хвиль {waves}, {cam}{}", count(t.len())))
+            let (b, waves) = enc.finish(&t)?;
+            (b, format!("{w}×{h}, кадрів {frames}, хвиль {waves}{}", count(t.len())))
         }
     };
     if stop.load(Ordering::Relaxed) {

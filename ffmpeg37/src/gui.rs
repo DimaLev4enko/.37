@@ -1,5 +1,6 @@
 //! Вікно: зверху файл, посередині картинка чи звук, знизу програвання і кнопка «у .37».
 
+use crate::dnd::Drag;
 use crate::job::Job;
 use crate::media::{self, Doc, Info, Opts, Source, What, clock};
 use crate::player::{self, Player};
@@ -27,6 +28,7 @@ struct Open {
 
 enum Msg {
     Pick(PathBuf),
+    PickTracks(Vec<PathBuf>),
     AddTracks(Vec<Source>),
     NoTracks(String),
     Ready(Box<Open>),
@@ -47,6 +49,10 @@ struct App {
     tracks: Vec<(bool, Source)>,
     show_tracks: bool,
     job: Option<Job>,
+    /// Перетягування у Wayland; None - X11, там його робить winit.
+    drop: Option<Receiver<Drag>>,
+    /// Файл тримають над вікном.
+    hover: bool,
 }
 
 pub fn run(file: Option<PathBuf>) -> Result<(), Error> {
@@ -58,12 +64,13 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Error> {
             .with_min_inner_size([640.0, 420.0]),
         ..Default::default()
     };
-    eframe::run_native("ffmpeg37", opts, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, file)))))
+    eframe::run_native("ffmpeg37", opts, Box::new(|cc| Ok(Box::new(App::new(cc, file)))))
         .map_err(|e| format!("вікно не відкрилось: {e}").into())
 }
 
 impl App {
-    fn new(ctx: &egui::Context, file: Option<PathBuf>) -> App {
+    fn new(cc: &eframe::CreationContext, file: Option<PathBuf>) -> App {
+        let ctx = &cc.egui_ctx;
         let mut fonts = egui::FontDefinitions::empty();
         fonts.font_data.insert("m".into(), Arc::new(egui::FontData::from_static(include_bytes!("../assets/Montserrat-Medium.ttf"))));
         for f in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
@@ -108,6 +115,8 @@ impl App {
             tracks: vec![],
             show_tracks: false,
             job: None,
+            drop: crate::dnd::listen(cc, ctx.clone()),
+            hover: false,
         };
         if let Some(f) = file {
             a.load(ctx, f);
@@ -162,6 +171,7 @@ impl App {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Pick(p) => self.load(ctx, p),
+                Msg::PickTracks(f) => self.add_tracks(ctx, f),
                 Msg::AddTracks(v) => self.tracks.extend(v.into_iter().map(|s| (true, s))),
                 Msg::NoTracks(e) => self.error = Some(e),
                 Msg::Fail(e) => (self.loading, self.error) = (false, Some(e)),
@@ -188,6 +198,43 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Файли, кинуті у вікно: відкриваємо, а при відкритому списку доріжок - додаємо в нього.
+    fn drops(&mut self, ctx: &egui::Context) {
+        let mut files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        match &self.drop {
+            None => self.hover = ctx.input(|i| !i.raw.hovered_files.is_empty()),
+            Some(rx) => {
+                for d in rx.try_iter() {
+                    match d {
+                        Drag::Over(on) => self.hover = on,
+                        Drag::Files(f) => files.extend(f),
+                    }
+                }
+            }
+        }
+        if files.is_empty() {
+            return;
+        }
+        if self.show_tracks && self.job.is_none() {
+            self.add_tracks(ctx, files);
+        } else {
+            self.load(ctx, files.swap_remove(0));
+        }
+    }
+
+    fn add_tracks(&self, ctx: &egui::Context, files: Vec<PathBuf>) {
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            for p in files {
+                let _ = tx.send(match media::sources(&p) {
+                    Ok(v) => Msg::AddTracks(v),
+                    Err(e) => Msg::NoTracks(e.to_string()),
+                });
+            }
+            ctx.request_repaint();
+        });
     }
 
     fn top(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
@@ -398,12 +445,7 @@ impl App {
             let (tx, ctx) = (self.tx.clone(), ctx.clone());
             std::thread::spawn(move || {
                 let files = rfd::FileDialog::new().set_title("Звук або відео, з якого взяти доріжки").pick_files();
-                for p in files.unwrap_or_default() {
-                    let _ = tx.send(match media::sources(&p) {
-                        Ok(v) => Msg::AddTracks(v),
-                        Err(e) => Msg::NoTracks(e.to_string()),
-                    });
-                }
+                let _ = tx.send(Msg::PickTracks(files.unwrap_or_default()));
                 ctx.request_repaint();
             });
         }
@@ -422,7 +464,7 @@ impl App {
         let Some(o) = &self.open else {
             if !self.loading {
                 say(all.center() - vec2(0.0, 30.0), "Відкрий відео, фото або звук", 32.0, FG);
-                say(all.center() + vec2(0.0, 18.0), "натисни сюди", 18.0, DIM);
+                say(all.center() + vec2(0.0, 18.0), "перетягни файл сюди або натисни", 18.0, DIM);
             }
             if click.clicked() && !self.loading {
                 self.pick(ctx);
@@ -465,10 +507,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.messages(ctx);
-        let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
-        if let Some(p) = dropped {
-            self.load(ctx, p);
-        }
+        self.drops(ctx);
         if let Some(p) = &mut self.player {
             let (space, l, r) = ctx.input(|i| (i.key_pressed(egui::Key::Space), i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight)));
             if space {
@@ -497,5 +536,24 @@ impl eframe::App for App {
             });
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ctx, |ui| self.view(ctx, ui));
+        if self.hover {
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("кидай")));
+            let r = ctx.screen_rect();
+            p.rect_filled(r, 0.0, Color32::from_black_alpha(190));
+            p.rect_stroke(r.shrink(18.0), 16.0, Stroke::new(3.0, ACC), egui::StrokeKind::Inside);
+            let s = if self.show_tracks { "Відпусти, щоб додати доріжку" } else { "Відпусти, щоб відкрити" };
+            p.text(r.center(), egui::Align2::CENTER_CENTER, s, FontId::proportional(32.0), FG);
+        }
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        if let Some(j) = &self.job {
+            j.stop();
+        }
+        self.player = None;
+        if self.drop.is_some() {
+            // Потік перетягування ще слухає з'єднання, яке бібліотека вікна зараз закриє.
+            std::process::exit(0);
+        }
     }
 }

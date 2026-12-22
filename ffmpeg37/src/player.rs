@@ -93,6 +93,9 @@ impl Drop for Pipe {
     }
 }
 
+/// Скільки кадрів готуємо наперед.
+const AHEAD: usize = 110;
+
 impl Player {
     /// `max` - межа розміру кадрів. Стоїть на паузі, поки не викликати `play`.
     pub fn new(path: &Path, info: &Info, doc: Option<Arc<Doc>>, max: (usize, usize)) -> Player {
@@ -265,7 +268,7 @@ impl Player {
         let Doc::Video(video, _) = &*doc else { return };
         // Кілька шматків готуються одночасно: розпаковка шматка однопотокова.
         let next = Arc::new(AtomicUsize::new(video.segment_of(first)));
-        for _ in 0..4 {
+        for _ in 0..3 {
             let (doc, next, frames, stop) = (doc.clone(), next.clone(), frames.clone(), stop.clone());
             std::thread::spawn(move || {
                 let Doc::Video(video, _) = &*doc else { return };
@@ -274,24 +277,23 @@ impl Player {
                     if s >= video.segments() || stop.load(Relaxed) {
                         return;
                     }
-                    {
-                        // Не далі ніж на чотири шматки від того, що зараз на екрані.
+                    let from = video.starts[s];
+                    let at = std::cell::Cell::new(from);
+                    let mut put = |f: Vec<u8>| {
                         let mut m = frames.0.lock().unwrap();
-                        while !stop.load(Relaxed)
-                            && m.keys().next().is_some_and(|&k| video.segment_of(k) + 4 <= s)
-                        {
+                        // Не далі ніж на сотню кадрів від того, що на екрані; та перший шматок чекати не може.
+                        while !stop.load(Relaxed) && m.keys().next().is_some_and(|&k| at.get() > k + AHEAD) {
                             m = frames.1.wait_timeout(m, Duration::from_millis(100)).unwrap().0;
                         }
+                        if at.get() >= first {
+                            m.insert(at.get(), f);
+                        }
+                        at.set(at.get() + 1);
+                        !stop.load(Relaxed)
+                    };
+                    if video.play(s, w, h, &mut put).is_err() {
+                        while at.get() < video.starts[s + 1] && put(vec![0; w * h * 3]) {}
                     }
-                    if stop.load(Relaxed) {
-                        return;
-                    }
-                    let from = video.starts[s];
-                    let list = video
-                        .render(s, w, h)
-                        .unwrap_or_else(|_| vec![vec![0; w * h * 3]; video.starts[s + 1] - from]);
-                    let mut m = frames.0.lock().unwrap();
-                    m.extend(list.into_iter().enumerate().map(|(i, f)| (from + i, f)).filter(|f| f.0 >= first));
                 }
             });
         }

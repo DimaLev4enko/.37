@@ -5,6 +5,7 @@ pub mod audio;
 pub mod consts;
 pub mod eval;
 pub mod expr;
+pub mod flow;
 pub mod fonts;
 pub mod header;
 pub mod image;
@@ -24,7 +25,7 @@ pub fn decode_sound(bytes: &[u8], track: usize) -> Result<(Vec<f32>, usize, u32)
     let (h, data) = read_data(bytes)?;
     let tracks = match h.kind {
         Kind::Audio => audio::track::read_file(bytes)?,
-        Kind::Video => video::Video::open(data)?.tracks,
+        Kind::Video => video::Video::open(h.codec, data)?.tracks,
         Kind::Formula => return render_formula(&read_file(bytes)?.1).map(|(x, sr)| (x, 1, sr)),
         _ => return Err("це не звук".into()),
     };

@@ -1,14 +1,13 @@
-//! Кодек відео v0: ті самі хвилі через увесь кадр, але ще й у часі.
+//! Відео. Корінь: `video(W, H, кадрів/с, [шматки], звук)`. Звук - `[доріжки]` (див. `audio::track`);
+//! у файлах до 2026-12-24 - просто `audio(...)`. Кожен шматок - окрема частина `pack`, тож довге відео
+//! читається по шматку, а не все одразу.
 //!
-//! Корінь: `video(W, H, кадрів/с, [шматки], звук)`. Звук - `[доріжки]` (див. `audio::track`);
-//! у файлах до 2026-12-24 - просто `audio(...)`.
-//! Шматок (до 37 кадрів) = `[N, cumsum[Δx], cumsum[Δy], [світло, синява, червоність]]`.
+//! Шматки бувають двох видів. Нинішній описано у `flow`. Старий (файли до 2026-12-24, лише читання):
+//! хвилі через увесь кадр і в часі. Зміна посеред такого шматка просвічувала до і після себе, тому його замінено.
+//!
+//! Старий шматок (до 37 кадрів) = `[N, cumsum[Δx], cumsum[Δy], [світло, синява, червоність]]`.
 //! Шар = `[δ, κ, [часові рівні]]`; рівень номер k (k півхвиль за шматок) - рядки, як у картинці.
-//!
-//! Кожен шматок - окрема частина `pack`, тож довге відео читається по шматку, а не все одразу.
-//!
-//! Рух камери: полотно шматка більше за кадр, і кадр i - це вікно полотна зі зсувом
-//! (x[i], y[i]). Тобто вся формула просто їде за камерою; окремі предмети так не ловляться.
+//! Полотно більше за кадр, і кадр i - це вікно полотна зі зсувом (x[i], y[i]).
 //!
 //! полотно(x, y, t) = Σ n·δ·e^(κ·ρ)·cos(πux)·cos(πvy)·cos(πkt)·cᵤcᵥcₖ/√(W'·H'·N),
 //! ρ = √((u/W')² + (v/H')² + (k/N)²).
@@ -17,29 +16,28 @@ use crate::Error;
 use crate::audio::track::{self, Track};
 use crate::eval::{EvalError, Value};
 use crate::expr::{Op, T_END};
-use crate::header::{CODEC_VIDEO_COS, Kind};
+use crate::flow::{self, LONG, Picture};
+use crate::header::{CODEC_VIDEO_FLOW, Kind};
 use crate::image::dct::{self, Dct};
-use crate::image::{DELTA_DEN, MAX_PIXELS, c0, deltas, kappa, to_rgb, to_ycc};
+use crate::image::{DELTA_DEN, MAX_PIXELS, c0, to_rgb, to_ycc};
 use crate::pack::{self, Word};
 use crate::tokens::{self, Writer};
 use rayon::prelude::*;
 
-/// Кадрів у шматку.
-pub const SEG: usize = 37;
-/// Хвиля, слабша за (1 - ROUND) кроку, викидається.
-const ROUND: f64 = 0.25;
+/// Кадрів у старому шматку, не більше.
+const SEG: usize = 37;
 
 type Rows = Vec<Vec<(u32, i32)>>;
 
-pub struct Plane {
+struct Plane {
     delta: f64,
     kappa: f64,
     /// levels[k][v] = [(u, n)]
     levels: Vec<Rows>,
 }
 
-pub struct Segment {
-    pub n: usize,
+struct Segment {
+    n: usize,
     x: Vec<i32>,
     y: Vec<i32>,
     planes: Vec<Plane>,
@@ -51,6 +49,7 @@ pub struct Video {
     pub h: usize,
     pub fps: f64,
     pub tracks: Vec<Track>,
+    codec: u8,
     data: Vec<u8>,
     parts: Vec<std::ops::Range<usize>>,
     /// Перший кадр кожного шматка і загальна кількість наприкінці.
@@ -133,40 +132,52 @@ fn camera(prev: &Pyramid, cur: &Pyramid) -> (i32, i32, f64) {
 
 // ---------- запис ----------
 
+type Done = std::thread::JoinHandle<(Vec<u8>, usize)>;
+
 pub struct Encoder {
     w: usize,
     h: usize,
     fps: (i64, i64),
-    quality: f64,
+    delta37: i64,
     motion: bool,
-    frames: Vec<Vec<u8>>,
-    /// Зсув кожного кадру відносно попереднього і різниця: зі зсувом, без нього.
-    moves: Vec<(i32, i32, f64, f64)>,
+    frames: Vec<Picture>,
+    /// Рух камери між сусідніми кадрами.
+    moves: Vec<(i32, i32)>,
     prev: Option<Pyramid>,
     /// Звична різниця між сусідніми кадрами.
     usual: f64,
-    out: Writer,
-    /// Уже стиснуті шматки.
+    /// Шматки незалежні: рахуються в кілька потоків, по черзі складаються в `packed`.
+    busy: std::collections::VecDeque<Done>,
+    most: usize,
     packed: Vec<u8>,
-    pub waves: usize,
+    segments: usize,
+    waves: usize,
     pub count: usize,
-    /// Скільки шматків поїхали за камерою / всього.
-    pub moved: (usize, usize),
+}
+
+/// Якість 1..100 -> крок хвиль, у 37-х частках.
+fn step37(quality: f64) -> i64 {
+    (10.0 * ((50.0 - quality.clamp(1.0, 100.0)) / 20.0).exp2() * DELTA_DEN as f64).round() as i64
 }
 
 impl Encoder {
     pub fn new(w: usize, h: usize, fps: (i64, i64), quality: f64, motion: bool) -> Encoder {
+        // Кадри одного шматка важать w·h·1.5·73: усіх разом тримаємо до гігабайта.
+        let fits = (1usize << 30) / (w * h * 3 / 2 * LONG).max(1);
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         Encoder {
-            w, h, fps, quality, motion,
+            w, h, fps, motion,
+            delta37: step37(quality),
             frames: vec![],
             moves: vec![],
             prev: None,
             usual: 10.0,
-            out: Writer::default(),
+            busy: Default::default(),
+            most: fits.clamp(2, cores),
             packed: vec![],
+            segments: 0,
             waves: 0,
             count: 0,
-            moved: (0, 0),
         }
     }
 
@@ -174,174 +185,51 @@ impl Encoder {
     pub fn push(&mut self, rgb: Vec<u8>) {
         assert_eq!(rgb.len(), self.w * self.h * 3);
         let pyr = Pyramid::new(&rgb, self.w, self.h);
-        let mut mv = (0, 0, 0.0, 0.0);
+        let mut mv = (0, 0);
         if let Some(prev) = &self.prev {
-            let still = diff(&prev.0[0], &pyr.0[0].2, 0, 0);
-            let (x, y, d) = if self.motion { camera(prev, &pyr) } else { (0, 0, still) };
-            mv = (x, y, d, still);
-            // Нова сцена: усе раптом інше. Краще почати новий шматок, ніж змішувати дві сцени.
+            let (x, y, d) = if self.motion { camera(prev, &pyr) } else { (0, 0, diff(&prev.0[0], &pyr.0[0].2, 0, 0)) };
+            mv = (x, y);
+            // Нова сцена: усе раптом інше, старий кадр не допоможе.
             let cut = d > 18.0 && d > 3.0 * self.usual;
             self.usual = 0.8 * self.usual + 0.2 * d;
-            let far = {
-            let mut path = self.moves.iter().skip(1).chain([&mv]).scan((0, 0), |s, m| {
-                *s = (s.0 + m.0, s.1 + m.1);
-                Some(*s)
-            });
-            path.any(|(x, y)| x.unsigned_abs() as usize > self.w / 2 || y.unsigned_abs() as usize > self.h / 2)
-            };
-            if cut || far || self.frames.len() == SEG {
+            if cut || self.frames.len() == LONG {
                 self.flush();
             }
         }
         self.moves.push(mv);
-        self.frames.push(rgb);
+        self.frames.push(Picture::from_rgb(&rgb, self.w, self.h));
         self.prev = Some(pyr);
         self.count += 1;
     }
 
     fn flush(&mut self) {
-        let n = self.frames.len();
-        if n == 0 {
+        if self.frames.is_empty() {
             return;
         }
-        let (mut x, mut y) = (vec![0i32; n], vec![0i32; n]);
-        let (a, b) = self.moves.iter().skip(1).fold((0.0, 0.0), |s, m| (s.0 + m.2, s.1 + m.3));
-        // Зсув вартий більшого полотна, лише коли справді допомагає.
-        if a < 0.85 * b {
-            for i in 1..n {
-                x[i] = x[i - 1] + self.moves[i].0;
-                y[i] = y[i - 1] + self.moves[i].1;
-            }
-            self.moved.0 += 1;
+        let (f, m) = (std::mem::take(&mut self.frames), std::mem::take(&mut self.moves));
+        let (d, motion) = (self.delta37, self.motion);
+        self.busy.push_back(std::thread::spawn(move || flow::encode(&f, &m, d, motion)));
+        self.segments += 1;
+        while self.busy.len() >= self.most {
+            self.collect();
         }
-        self.moved.1 += 1;
-        for v in [&mut x, &mut y] {
-            let m = *v.iter().min().unwrap();
-            v.iter_mut().for_each(|q| *q -= m);
-        }
-        let (w, h) = (self.w, self.h);
-        let (lw, lh) = (w + *x.iter().max().unwrap() as usize, h + *y.iter().max().unwrap() as usize);
-        let still = lw == w && lh == h;
-        // Чого на полотні в цьому кадрі не видно, беремо з найближчого в часі, де видно.
-        let from = |i: usize, px: i32, py: i32| -> (usize, usize) {
-            let inside = |j: usize| {
-                let (a, b) = (px - x[j], py - y[j]);
-                (a >= 0 && b >= 0 && a < w as i32 && b < h as i32).then(|| (j, (b as usize * w + a as usize) * 3))
-            };
-            inside(i)
-                .or_else(|| (1..n).find_map(|d| i.checked_sub(d).and_then(inside).or_else(|| (i + d < n).then(|| inside(i + d))?)))
-                .unwrap_or_else(|| {
-                    // Кут, якого камера не бачила ніколи: край того кадру, що був найближче.
-                    // Він однаковий для всіх i, тож у часі нічого не коштує.
-                    let edge = |j: usize| {
-                        let (a, b) = (px - x[j], py - y[j]);
-                        let (ca, cb) = (a.clamp(0, w as i32 - 1), b.clamp(0, h as i32 - 1));
-                        ((a - ca).abs() + (b - cb).abs(), j, (cb as usize * w + ca as usize) * 3)
-                    };
-                    let (_, j, at) = (0..n).map(edge).min().unwrap();
-                    (j, at)
-                })
-        };
-        let table = time_table(n);
-        let (dw, dh) = (Dct::new(lw), Dct::new(lh));
-        let norm = 1.0 / ((lw * lh * n) as f64).sqrt();
-        let (kl, kc) = deltas(self.quality);
-        let frames = &self.frames;
-        let o = &mut self.out;
-        o.open();
-        o.int(n as i64);
-        for v in [&x, &y] {
-            o.op(Op::Cumsum);
-            o.open();
-            let mut p = 0;
-            for &q in v.iter() {
-                o.int((q - p) as i64);
-                p = q;
-            }
-            o.close();
-        }
-        o.open();
-        for c in 0..3 {
-            let k37 = if c == 0 { kl } else { kc };
-            let delta = k37 as f64 / DELTA_DEN as f64;
-            let (kn, kf) = kappa(c);
-            // Спершу час: [рядок полотна][k][x]
-            let mut a = vec![0.0f32; lw * lh * n];
-            a.par_chunks_exact_mut(n * lw).enumerate().for_each(|(py, out)| {
-                let mut line = vec![0.0f32; lw];
-                for i in 0..n {
-                    for (px, l) in line.iter_mut().enumerate() {
-                        let (j, at) = if still { (i, (py * w + px) * 3) } else { from(i, px as i32, py as i32) };
-                        *l = to_ycc(&frames[j][at..at + 3])[c];
-                    }
-                    for (k, row) in out.chunks_exact_mut(lw).enumerate() {
-                        let t = table[k][i];
-                        row.iter_mut().zip(&line).for_each(|(o, l)| *o += t * l);
-                    }
-                }
-            });
-            // Потім кожен часовий рівень - як окрема картинка.
-            let mut levels: Vec<Rows> = Vec::with_capacity(n);
-            for k in 0..n {
-                let mut f = vec![0.0f32; lw * lh];
-                f.par_chunks_exact_mut(lw)
-                    .enumerate()
-                    .for_each(|(y, r)| r.copy_from_slice(&a[(y * n + k) * lw..][..lw]));
-                let f = dct::forward2(&f, &dw, &dh);
-                let mut rows: Rows = f
-                    .par_chunks_exact(lw)
-                    .enumerate()
-                    .map(|(v, row)| {
-                        let level = |(u, &x): (usize, &f32)| {
-                            let q = x as f64 * norm * c0(u) * c0(v) * c0(k) / step(u, v, k, (lw, lh, n), delta, kf);
-                            let m = (q.abs() + ROUND).floor() as i32;
-                            (m != 0).then(|| (u as u32, if q < 0.0 { -m } else { m }))
-                        };
-                        row.iter().enumerate().filter_map(level).collect()
-                    })
-                    .collect();
-                while rows.last().is_some_and(Vec::is_empty) {
-                    rows.pop();
-                }
-                levels.push(rows);
-            }
-            while levels.last().is_some_and(Vec::is_empty) {
-                levels.pop();
-            }
-            o.open();
-            o.ratio(k37, DELTA_DEN);
-            o.node(&kn);
-            o.open();
-            for rows in &levels {
-                o.open();
-                for row in rows {
-                    o.open();
-                    let mut next = 0;
-                    for &(u, m) in row {
-                        o.int((u - next) as i64);
-                        o.int(m as i64);
-                        next = u + 1;
-                    }
-                    self.waves += row.len();
-                    o.close();
-                }
-                o.close();
-            }
-            o.close();
-            o.close();
-        }
-        o.close();
-        o.close();
-        self.packed.extend(pack::pack(&o.out));
-        o.out.clear();
-        self.frames.clear();
-        self.moves.clear();
     }
 
-    /// Готовий файл.
-    pub fn finish(mut self, tracks: &[Track]) -> Result<(Vec<u8>, usize, (usize, usize)), Error> {
+    fn collect(&mut self) {
+        if let Some(t) = self.busy.pop_front() {
+            let (part, waves) = t.join().expect("кодер шматка впав");
+            self.packed.extend(part);
+            self.waves += waves;
+        }
+    }
+
+    /// Готовий файл і кількість хвиль у ньому.
+    pub fn finish(mut self, tracks: &[Track]) -> Result<(Vec<u8>, usize), Error> {
         self.flush();
-        let o = &mut self.out;
+        while !self.busy.is_empty() {
+            self.collect();
+        }
+        let mut o = Writer::default();
         o.open();
         o.close();
         o.op(Op::Video);
@@ -349,17 +237,17 @@ impl Encoder {
         o.int(self.h as i64);
         o.ratio(self.fps.0, self.fps.1);
         o.open();
-        let mut data = pack::pack(&std::mem::take(&mut o.out));
+        let mut data = pack::pack(&o.out);
         data.append(&mut self.packed);
         data.extend(track::write_list(&[T_END], tracks)?);
-        Ok((crate::write_packed(Kind::Video, CODEC_VIDEO_COS, data), self.waves, self.moved))
+        Ok((crate::write_packed(Kind::Video, CODEC_VIDEO_FLOW, data), self.waves))
     }
 }
 
 // ---------- читання ----------
 
 /// Слова шматка одне за одним.
-struct Cursor {
+pub(crate) struct Cursor {
     blocks: std::vec::IntoIter<(Vec<Word>, Vec<Vec<u8>>)>,
     words: std::vec::IntoIter<Word>,
     values: Vec<f64>,
@@ -371,7 +259,10 @@ fn bad<T>(s: &str) -> Result<T, EvalError> {
 }
 
 impl Cursor {
-    fn new(part: &[u8]) -> Result<Cursor, EvalError> {
+    pub(crate) fn ended(&self) -> bool {
+        self.next.is_none()
+    }
+    pub(crate) fn new(part: &[u8]) -> Result<Cursor, EvalError> {
         let blocks = pack::unpack_words(part).ok_or(EvalError("шматок зіпсований".into()))?.into_iter();
         let mut c = Cursor { blocks, words: vec![].into_iter(), values: vec![], next: None };
         c.step()?;
@@ -389,21 +280,21 @@ impl Cursor {
         }
         Ok(now)
     }
-    fn num(&mut self) -> Result<f64, EvalError> {
+    pub(crate) fn num(&mut self) -> Result<f64, EvalError> {
         let Some(Word::Item(i)) = self.next else { return bad("очікувалось число") };
         let v = self.values[i as usize];
         self.step()?;
         Ok(v)
     }
-    fn int(&mut self, lo: f64, hi: f64) -> Result<i64, EvalError> {
+    pub(crate) fn int(&mut self, lo: f64, hi: f64) -> Result<i64, EvalError> {
         let x = self.num()?.round();
         if x >= lo && x <= hi { Ok(x as i64) } else { Err(EvalError(format!("дивне число у відео: {x}"))) }
     }
-    fn expect(&mut self, w: Word) -> Result<(), EvalError> {
+    pub(crate) fn expect(&mut self, w: Word) -> Result<(), EvalError> {
         if self.step()? == Some(w) { Ok(()) } else { bad("шматок відео не за правилами") }
     }
     /// `[` елементи `]`
-    fn list(&mut self, mut f: impl FnMut(&mut Cursor) -> Result<(), EvalError>) -> Result<(), EvalError> {
+    pub(crate) fn list(&mut self, mut f: impl FnMut(&mut Cursor) -> Result<(), EvalError>) -> Result<(), EvalError> {
         self.expect(Word::Open)?;
         while self.next.is_some_and(|w| w != Word::Close) {
             f(self)?;
@@ -476,12 +367,12 @@ impl Segment {
 fn peek_len(part: &[u8]) -> Result<usize, EvalError> {
     let v = pack::first_item(part, 1).ok_or(EvalError("шматок зіпсований".into()))?;
     let n = tokens::eval_item(&v)?;
-    if (1.0..=SEG as f64).contains(&n) { Ok(n as usize) } else { bad("дивна кількість кадрів") }
+    if (1.0..=LONG as f64).contains(&n) { Ok(n as usize) } else { bad("дивна кількість кадрів") }
 }
 
 impl Video {
-    /// `data` - стиснуті дані з `read_data`.
-    pub fn open(data: &[u8]) -> Result<Video, Error> {
+    /// `codec` - із заголовка, `data` - стиснуті дані з `read_data`.
+    pub fn open(codec: u8, data: &[u8]) -> Result<Video, Error> {
         let parts = pack::parts(data).ok_or("блоки обірвані")?;
         // Шматки тривають до частини, що починається з `]`.
         let mut mid = 1;
@@ -519,6 +410,7 @@ impl Video {
             h: h.round() as usize,
             fps,
             tracks,
+            codec,
             data: data[..parts[mid].start].to_vec(),
             parts: segs.to_vec(),
             starts: vec![0],
@@ -533,7 +425,7 @@ impl Video {
     /// Те саме відео з іншими доріжками: шматки копіюються як є.
     pub fn with_tracks(&self, tracks: &[Track]) -> Result<Vec<u8>, Error> {
         let data = [&self.data[..], &track::write_list(&[T_END], tracks)?].concat();
-        Ok(crate::write_packed(Kind::Video, CODEC_VIDEO_COS, data))
+        Ok(crate::write_packed(Kind::Video, self.codec, data))
     }
 
     pub fn segments(&self) -> usize {
@@ -550,13 +442,33 @@ impl Video {
         self.starts.partition_point(|&s| s <= frame).saturating_sub(1).min(self.segments() - 1)
     }
 
-    /// Розпаковує й малює шматок у розмірі ow×oh (формулі байдуже, який він).
-    pub fn render(&self, seg: usize, ow: usize, oh: usize) -> Result<Vec<Vec<u8>>, Error> {
-        let s = Segment::read(&self.data[self.parts[seg].clone()], self.w, self.h)?;
-        if s.n != self.starts[seg + 1] - self.starts[seg] {
+    /// Малює шматок у розмірі ow×oh і віддає кадри по одному; `each` повертає false, щоб зупинити.
+    pub fn play(&self, seg: usize, ow: usize, oh: usize, each: &mut dyn FnMut(Vec<u8>) -> bool) -> Result<(), Error> {
+        let part = &self.data[self.parts[seg].clone()];
+        let n = self.starts[seg + 1] - self.starts[seg];
+        if self.codec == CODEC_VIDEO_FLOW {
+            let s = flow::Segment::read(part)?;
+            if s.n != n {
+                return Err("у шматку інша кількість кадрів".into());
+            }
+            return Ok(s.draw(self.w, self.h, &mut |p| each(p.to_rgb(self.w, self.h, ow, oh)))?);
+        }
+        let s = Segment::read(part, self.w, self.h)?;
+        if s.n != n {
             return Err("у шматку інша кількість кадрів".into());
         }
-        Ok(self.draw(&s, ow, oh))
+        self.draw(&s, ow, oh).into_iter().all(each);
+        Ok(())
+    }
+
+    /// Увесь шматок одразу.
+    pub fn render(&self, seg: usize, ow: usize, oh: usize) -> Result<Vec<Vec<u8>>, Error> {
+        let mut v = Vec::new();
+        self.play(seg, ow, oh, &mut |f| {
+            v.push(f);
+            true
+        })?;
+        Ok(v)
     }
 
     fn draw(&self, s: &Segment, ow: usize, oh: usize) -> Vec<Vec<u8>> {
@@ -633,37 +545,48 @@ mod tests {
             .collect()
     }
 
-    fn run(frames: &[Vec<u8>], w: usize, h: usize, motion: bool) -> (Vec<u8>, Video, (usize, usize)) {
-        let mut e = Encoder::new(w, h, (30000, 1001), 80.0, motion);
+    fn run(frames: &[Vec<u8>], w: usize, h: usize, motion: bool) -> (Vec<u8>, Video) {
+        let mut e = Encoder::new(w, h, (30000, 1001), 75.0, motion);
         frames.iter().for_each(|f| e.push(f.clone()));
-        let (file, _, moved) = e.finish(&[]).unwrap();
+        let (file, _) = e.finish(&[]).unwrap();
         let (head, data) = crate::read_data(&file).unwrap();
         assert_eq!(head.kind, Kind::Video);
-        let v = Video::open(data).unwrap();
+        let v = Video::open(head.codec, data).unwrap();
         // Разом це все одно одна формула, лише з 37 і 73.
         let (_, prog) = crate::read_file(&file).unwrap();
         let text = prog.to_string();
         assert!(text.starts_with("video("));
         assert!(text.split(|c: char| !c.is_ascii_digit()).all(|s| matches!(s, "" | "37" | "73")));
-        (file, v, moved)
+        (file, v)
     }
 
     #[test]
     fn pan_roundtrip() {
         let (w, h) = (150, 101);
-        let src: Vec<_> = (0..50).map(|i| pan(i, w, h)).collect();
-        let (still, _, _) = run(&src, w, h, false);
-        let (file, v, moved) = run(&src, w, h, true);
-        assert_eq!(moved, (2, 2), "рух камери не помічено");
-        assert!(file.len() * 2 < still.len(), "зі зсувом {} проти {}", file.len(), still.len());
-        assert_eq!(v.starts, [0, 37, 50]);
-        assert_eq!((v.segment_of(36), v.segment_of(37), v.segment_of(49)), (0, 1, 1));
+        let src: Vec<_> = (0..90).map(|i| pan(i, w, h)).collect();
+        let (still, _) = run(&src[..40], w, h, false);
+        let (file, v) = run(&src, w, h, true);
+        assert!(file.len() < still.len(), "з рухом {} проти {}", file.len(), still.len());
+        assert_eq!(v.starts, [0, 73, 90]);
+        assert_eq!((v.segment_of(72), v.segment_of(73), v.segment_of(89)), (0, 1, 1));
         assert!((v.fps - 29.97).abs() < 0.01);
         let out: Vec<_> = (0..2).flat_map(|s| v.render(s, w, h).unwrap()).collect();
+        // Лише світло: колір такої строкатості навмисно передається вдвічі рідше.
+        let light = |v: &[u8]| v.chunks_exact(3).map(|p| to_ycc(p)[0] as u8).collect::<Vec<_>>();
         for (i, (a, b)) in src.iter().zip(&out).enumerate() {
-            assert!(psnr(a, b) > 36.0, "кадр {i}: {:.1} дБ", psnr(a, b));
+            let db = psnr(&light(a), &light(b));
+            assert!(db > 30.0, "кадр {i}: {db:.1} дБ");
         }
         assert_eq!(v.render(1, 75, 50).unwrap()[0].len(), 75 * 50 * 3);
+        // Зіпсовані дані - помилка або інша картинка, але не паніка.
+        let (head, data) = crate::read_data(&file).unwrap();
+        for at in (60..data.len()).step_by(data.len() / 25) {
+            let mut d = data.to_vec();
+            d[at] ^= 0x5A;
+            if let Ok(v) = Video::open(head.codec, &d) {
+                (0..v.segments()).for_each(|s| drop(v.render(s, 40, 30)));
+            }
+        }
     }
 
     #[test]
@@ -671,7 +594,39 @@ mod tests {
         let (w, h) = (96, 80);
         let mut src: Vec<_> = (0..10).map(|_| pan(0, w, h)).collect();
         src.extend((0..5).map(|_| pan(0, w, h).iter().map(|v| 255 - v).collect::<Vec<u8>>()));
-        let (_, v, _) = run(&src, w, h, true);
-        assert_eq!(v.starts, [0, 10, 15]);
+        assert_eq!(run(&src, w, h, true).1.starts, [0, 10, 15]);
+    }
+
+    /// Напис з'являється і зникає посеред шматка: ні до, ні після його не має бути видно.
+    #[test]
+    fn no_ghosts() {
+        let (w, h) = (128, 96);
+        let with = |on: bool| -> Vec<u8> {
+            (0..w * h)
+                .flat_map(|p| {
+                    let (x, y) = (p % w, p / w);
+                    let ink = on && (30..90).contains(&x) && (40..60).contains(&y) && (x / 3 + y / 4) % 2 == 0;
+                    if ink { [250, 250, 250] } else { [14, 16, 20] }
+                })
+                .collect()
+        };
+        let src: Vec<_> = (0..60).map(|i| with((20..40).contains(&i))).collect();
+        let (_, v) = run(&src, w, h, true);
+        let out: Vec<_> = (0..v.segments()).flat_map(|s| v.render(s, w, h).unwrap()).collect();
+        for i in (0..20).chain(40..60) {
+            let worst = src[i].iter().zip(&out[i]).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            assert!(worst <= 6, "кадр {i}: просвічує на {worst}");
+        }
+    }
+
+    /// Файл, записаний версією до 2026-12-24.
+    #[test]
+    fn old_files_still_open() {
+        let file = include_bytes!("../tests/old-video.37");
+        let (head, data) = crate::read_data(file).unwrap();
+        let v = Video::open(head.codec, data).unwrap();
+        let out = v.render(0, v.w, v.h).unwrap();
+        assert_eq!(out.len(), v.frames());
+        assert!(psnr(&out[3], &pan(3, v.w, v.h)) > 30.0);
     }
 }

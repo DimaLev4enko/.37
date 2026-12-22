@@ -1101,7 +1101,10 @@ dependencies = [
  "eframe",
  "f37",
  "ratatui",
+ "raw-window-handle",
  "rfd",
+ "wayland-backend",
+ "wayland-client",
 ]
 
 [[package]]

@@ -215,7 +215,7 @@ pub(crate) fn to_ycc(p: &[u8]) -> [f32; 3] {
 }
 
 pub(crate) fn to_rgb([y, b, r]: [f32; 3]) -> [u8; 3] {
-    [y + 1.402 * r, y - 0.344_136 * b - 0.714_136 * r, y + 1.772 * b].map(|v| v.round().clamp(0.0, 255.0) as u8)
+    [y + 1.402 * r, y - 0.344_136 * b - 0.714_136 * r, y + 1.772 * b].map(|v| (v + 0.5).clamp(0.0, 255.0) as u8)
 }
 
 pub fn psnr(a: &[u8], b: &[u8]) -> f64 {

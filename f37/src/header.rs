@@ -60,6 +60,8 @@ pub const CODEC_FORMULA_WAVE: u8 = 37;
 pub const CODEC_IMAGE_COS: u8 = 37;
 /// Відео: ті самі хвилі, ще й у часі.
 pub const CODEC_VIDEO_COS: u8 = 37;
+/// Відео: попередній кадр, що рухається, + хвилі.
+pub const CODEC_VIDEO_FLOW: u8 = 73;
 
 pub const VERSION: [u8; 2] = [0, 1];
 
