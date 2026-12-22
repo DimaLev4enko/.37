@@ -1,5 +1,6 @@
 //! Рендер параметрів у семпли. Дерево тут уже не інтерпретується: лише осцилятори.
 
+use rayon::prelude::*;
 use super::Audio;
 use rustfft::{FftPlanner, num_complex::Complex};
 
@@ -26,11 +27,25 @@ impl Rng {
 
 pub fn render(a: &Audio) -> Vec<f32> {
     let total = a.frames() * a.hop;
+    // Частин завжди вісім, хоч би скільки ядер: сума не залежить від комп'ютера.
+    let size = a.partials.len().div_ceil(8).max(1);
+    let parts: Vec<Vec<f64>> = a.partials.par_chunks(size).map(|c| add_partials(a, c, total)).collect();
+    let mut out = vec![0f64; total];
+    for p in parts {
+        out.iter_mut().zip(p).for_each(|(o, x)| *o += x);
+    }
+    if let Some(n) = &a.noise {
+        add_noise(a, n, &mut out);
+    }
+    out.into_iter().map(|x| x as f32).collect()
+}
+
+fn add_partials(a: &Audio, partials: &[super::Partial], total: usize) -> Vec<f64> {
     let mut out = vec![0f64; total];
     let nyq = a.sr as f64 / 2.0;
     let hop = a.hop as f64;
 
-    for p in &a.partials {
+    for p in partials {
         if p.l.is_empty() || p.l.len() != p.p.len() {
             continue;
         }
@@ -62,10 +77,7 @@ pub fn render(a: &Audio) -> Vec<f32> {
         }
     }
 
-    if let Some(n) = &a.noise {
-        add_noise(a, n, &mut out);
-    }
-    out.into_iter().map(|x| x as f32).collect()
+    out
 }
 
 fn add_noise(a: &Audio, n: &super::Noise, out: &mut [f64]) {

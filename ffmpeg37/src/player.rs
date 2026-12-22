@@ -289,9 +289,8 @@ impl Player {
             let total = (self.info.secs * self.info.fps_f()).round() as usize;
             let want = (pos * self.info.fps_f() + 1e-6) as usize;
             let mut m = s.frames.0.lock().unwrap();
-            // Останній кадр, чий час уже настав; для першого показу - будь-який найперший.
+            // Лише кадр, чий час уже настав: шматки готуються не по черзі, і забрати пізніший наперед не можна.
             let pick = m.range(..=want).next_back().map(|k| *k.0);
-            let pick = pick.or_else(|| if self.shown.is_none() { m.keys().next().copied() } else { None });
             if let Some(k) = pick {
                 let later = m.split_off(&(k + 1));
                 out = m.remove(&k);
@@ -407,5 +406,32 @@ mod tests {
         assert!(seen.len() > n * 8 / 10, "показано лише {} з {n}", seen.len());
         p.seek(1.5);
         assert!((p.pos() - 1.5).abs() < 0.01);
+    }
+
+    /// Перший шматок важкий, решта легкі й готові раніше: програвання не має стати.
+    #[test]
+    fn late_first_segment_does_not_stall() {
+        let (w, h) = (320usize, 240usize);
+        let mut e = f37::video::Encoder::new(w, h, (30, 1), 90.0, false);
+        let mut r = 37u32;
+        for i in 0..80 {
+            let noise = |_| {
+                r = r.wrapping_mul(1664525).wrapping_add(1013904223);
+                (r >> 24) as u8
+            };
+            e.push(if i < 37 { (0..w * h * 3).map(noise).collect() } else { vec![90; w * h * 3] });
+        }
+        let path = std::env::temp_dir().join(format!("ffmpeg37-late-{}.37", std::process::id()));
+        std::fs::write(&path, e.finish(None).0).unwrap();
+        let (info, doc) = crate::media::open37(&path).unwrap();
+        let mut p = Player::new(&path, &info, Some(Arc::new(doc)), (w, h));
+        p.toggle();
+        let t0 = std::time::Instant::now();
+        while !p.paused() && t0.elapsed().as_secs() < 20 {
+            p.tick();
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert!(p.ended(), "стало на {:.2} с", p.pos());
     }
 }
