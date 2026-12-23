@@ -19,7 +19,7 @@ pub enum Kind {
     Formula,
     /// 73 - 37 = 36
     Video,
-    /// 37 · 73 mod 256 = 141
+    /// 37 · 73 mod (73 + 73 + 73 + 37) = 141
     Container,
 }
 

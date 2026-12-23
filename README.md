@@ -69,14 +69,15 @@ ffmpeg37 -i clip.mp4 -q 50 clip.37
 
 ## How good is it, honestly
 
-Video size against x264 `veryslow` at equal PSNR (BD-rate over RGB, minus means `.37` is smaller):
+Video size against x264 `veryslow` at equal PSNR (BD-rate over RGB, minus means `.37` is smaller, plus means it is larger):
 
-| waves | build | text | photo | foreman | film | 1080p film | mean |
-|---|---|---|---|---|---|---|---|
-| -11% | -2% | -20% | +5% | -4% | -14% | -27% | **-10%** |
+| x264 settings | waves | build | text | photo | foreman | film | 1080p film | mean |
+|---|---|---|---|---|---|---|---|---|
+| `--tune psnr` | -14% | +19% | -22% | +21% | +19% | +21% | -1% | **+6%** |
+| default | -11% | -2% | -20% | +5% | -4% | -14% | -27% | **-10%** |
 
-Take this with salt: seven clips, 24 frames each (4 for 1080p), partly the same clips the codec was tuned on, and
-x264 by default optimises for the eye rather than for PSNR. The first three clips are drawn graphics, which suit this
+The `--tune psnr` row is the fair fight, because default x264 optimises for the eye and loses to itself on PSNR.
+**In that fight `.37` loses by 6% on average.** More salt: seven clips, 24 frames each (4 for 1080p), partly the same clips the codec was tuned on. The first three clips are drawn graphics, which suit this
 format.
 
 - **Photos** beat JPEG only at very low quality. In the middle JPEG wins, and on screenshots it wins by a lot.
