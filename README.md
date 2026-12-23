@@ -19,7 +19,7 @@ It started as a joke. It also works.
 | | How it is stored |
 |---|---|
 | **Photo** | cosine waves across the whole picture, no 8×8 blocks |
-| **Sound** | sines plus shaped noise; any number of named tracks, mono to 7.1 |
+| **Sound** | short overlapping cosine blocks, one codec for music and one for speech (or sines plus noise); any number of named tracks, mono to 7.1 |
 | **Video** | patches that move from a past and a future frame, plus cosine waves where something changed |
 | **Formula** | `y(t)`, typed by hand and compiled by `37c` |
 
@@ -64,28 +64,39 @@ The build targets `x86-64-v3` (AVX2). For an older CPU, remove `rustflags` from 
 ffmpeg37 examples/swirl.37                       # 640×400 picture in 580 bytes
 37c examples/righteous.txt siren.37 && ffmpeg37 siren.37
 ffmpeg37 -i clip.mp4 -q 50 clip.37
+ffmpeg37 -i podcast.mp3 --sound holos podcast.37 # speech, about 12 kbit/s
 37show clip.37                                   # look at the formula
 ```
 
 ## How good is it, honestly
 
-Video size at equal PSNR (BD-rate over RGB, minus means `.37` is smaller, plus means it is larger):
+Video size at equal VMAF (BD-rate, minus means `.37` is smaller, plus means it is larger). The first column is 13 clips, some of
+which the codec was tuned on. The second is 7 scenes from two TV series and an anime, never seen while tuning:
 
-| Opponent | clips | mean | best | worst |
-|---|---|---|---|---|
-| x264 `veryslow --tune psnr` | 13 short | **-25%** | -40% | -11% |
-| x264 `veryslow --tune psnr` | 4 scenes, 146-219 frames | **-39%** | -55% | -21% |
-| x265 `veryslow --tune psnr` | 13 | **+3%** | -15% | +23% |
-| SVT-AV1 preset 3 | 13 | **+23%** | +5% | +60% |
+| Opponent | 13 clips | 7 fresh scenes | fresh: best / worst |
+|---|---|---|---|
+| x264 `veryslow` | **-36%** | **-39%** | -53% / -25% |
+| x264 `veryslow --tune psnr` | **-29%** | **-31%** | -42% / -22% |
+| x265 `veryslow --tune psnr` | **-2%** | **+2%** | -6% / +13% |
+| SVT-AV1 preset 3 | **+23%** (10 clips) | **+28%** (6 scenes) | -6% / +68% |
 
-So `.37` beats H.264, almost ties with H.265 and **loses to AV1**. More salt: mostly 480p, clips of 4 to 73 frames in the
-13-clip rows, and the codec was tuned on some of the same clips. Both sides go through the same colour conversion, and
-film grain is off while measuring.
+So `.37` beats H.264, ties with H.265 and **loses to AV1**. More salt: 480p or less, 24 frames per clip, film grain off.
+
+Sound, stereo clips of 8 seconds (metal, game music, films) and mono speech, 8 fresh clips each:
+
+| Codec | Opponent | size at equal score |
+|---|---|---|
+| `muzyka` (default) | Opus (libopus) | **-27%** ViSQOL, **-21%** noise-to-mask |
+| `muzyka` | AAC (the encoder in ffmpeg) | **-62%** ViSQOL, **-26%** noise-to-mask |
+| `holos` (speech) | Opus | **-42%** PESQ, -10% noise-to-mask, but **+10%** ViSQOL in audio mode |
+
+These scores come from programs. No listening test has been done, one odd game track pulls the `muzyka` mean down, and on
+some clips Opus wins.
 
 - **Photos** beat JPEG only at very low quality. In the middle JPEG wins, and on screenshots it wins by a lot.
   The optional `--patches` mode stores a photo like a video frame instead of waves over the whole picture: about 66%
   smaller than JPEG at equal PSNR, on only 3 test pictures.
-- **Voices** can sound robotic: that is what sines and noise do.
+- **Speech** below about 6 kbit/s probably sounds hoarse, and its stereo is only approximate.
 - **Encoding 1080p** is slow: under 3 frames per second on a Ryzen 5 2600X.
 - **No stability promise.** Video files made before the morning of 23 December 2026 already do not open.
 

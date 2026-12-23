@@ -7,7 +7,7 @@ feature that stores a bare number: go through `Writer::int` / `Writer::ratio` (`
 
 **The Rust code on `master` is generated** by `37bless`: numbers became formulas, names became `_37_73`, comments are
 gone. File names are the same. Commit `8df7927` is the last ordinary version published; the names used below are from
-there. Its video codec is v1: `sieve.rs`, `grain.rs` and most of what `docs/DECISIONS.md` calls v2 came later.
+there. Its video codec is v1: `sieve.rs`, `grain.rs`, video v2 and v3, `audio/music/` and `audio/holos/` came later.
 
 ## Layers, bottom up
 
@@ -19,9 +19,12 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs` and most of what `docs/DECI
 | `f37/src/parse.rs`, `sins.rs` | text -> tree; search for forbidden numbers |
 | `f37/src/eval.rs` | evaluates a tree |
 | `f37/src/pack.rs` | lossless compressor for tokens: dictionary + context mixing + arithmetic coding |
-| `f37/src/audio/` | sound: sines + noise, tracks, channels |
+| `f37/src/audio/` | sound: sines + noise, tracks, channels. Codec choice: `ffmpeg37 --sound muzyka` (default), `holos`, `synusy` |
+| `f37/src/audio/music/` | codec 73 "muzyka": MDCT blocks. `model.rs` turns lists into bits (writer and reader are one function), `enc.rs` decides, `psy.rs` masking, `net.rs` mixer and arithmetic coder |
+| `f37/src/audio/holos/` | codec 110 "holos", speech at 4-32 kbit/s: MDCT blocks + band levels + noise. `model.rs` turns lists into bits (writer and reader are one function), `enc.rs` decides, `net.rs` mixer and arithmetic coder. No system `exp`/`ln`/`sin` in what the probabilities depend on |
 | `f37/src/image/` | photo: cosines across the whole picture |
-| `f37/src/flow.rs` | video codec v2: frame order, motion, transforms, quantisation, both writer and reader |
+| `f37/src/flow.rs` | video codec v3 (146): block tree 64..4, frame order, motion, transforms, quantisation, both writer and reader |
+| `f37/src/flow/v2.rs`, `flowpack/v2.rs` | the previous video codec (110), read only: files people already have |
 | `f37/src/sieve.rs` | the last filter over a finished frame, its coefficients are stored in the file (like ALF in VVC) |
 | `f37/src/grain.rs` | film grain: only its strength is stored, the player makes new noise |
 | `f37/src/flowpack.rs` | compressor for the lists that `flow.rs` produces; knows what each number means |
@@ -39,7 +42,12 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs` and most of what `docs/DECI
   generic `pack` (larger, still correct).
 - Damaged files must give an error or a wrong picture, never a panic.
 - Grain is added after decoding and never touches reference frames. Turn it off when you measure PSNR.
-- `pack` output without the grid bit is already in released files: keep reading it.
+- In `audio/music/` everything the reader needs to get the same probabilities (`net.rs`, `model.rs`, band edges, steps) uses
+  only + - · / and square root on floats. No `exp`, `ln`, `sin`, `mul_add` there: they differ between machines.
+- `pack` output without the grid bits is already in released files: keep reading it. Codec 110 files too: the test
+  `second_version_still_opens` compares their picture with what v2 itself drew.
+- `speed` with `FAIR=1` measures PSNR on our full-range planes. Other codecs are measured on limited range: add 1.32 dB
+  (light) and 1.13 dB (colour) to ours, or pass both through the same RGB conversion (`examples/vm.rs`).
 - ffmpeg37 converts only *to* `.37`. This is a decision, not a missing feature.
 - Record decisions and measurements in `docs/DECISIONS.md`.
 
