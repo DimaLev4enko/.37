@@ -1,13 +1,14 @@
 //! Відео v1: кадр = попередній кадр, у якому кожен клаптик переїхав, + хвилі там, де змінилось.
 //!
 //! Шматок (до 73 кадрів) = `[N, Δ, [кадри]]`, перший кадр малюється з нуля. Кадр:
-//! `[[типи], [здогади], [рух x], [рух y], [світло], [синява], [червоність]]`
+//! `[[типи], [здогади], [рух x], [рух y], [світло], [синява], [червоність], [ядра]]`
 //! - типи: рядки клаптиків 16×16, число = вид + 6·(дрібний крок):
 //!   0 - як було (рух як у сусідів, хвиль нема), 1/2 - переїхав, хвилі 16×16 або 8×8,
 //!   3 - чотири четвертинки їдуть окремо, 4/5 - намальований заново, 16×16 або 8×8;
 //! - здогади: для намальованих - як продовжити сусідні точки (див. `guess`), останнє число - для кольору;
 //! - рух: у чвертях точки, різниця з рухом сусідів;
-//! - світло, синява, червоність: списки хвиль за зростанням частоти, до останньої ненульової.
+//! - світло, синява, червоність: списки хвиль за зростанням частоти, до останньої ненульової;
+//! - ядра: для кожного непорожнього списку світла - з яких хвиль він складений (див. `CORES`).
 //!
 //! клаптик(x, y) += Σ n·крок·cos(πu(x+½)/B)·cos(πv(y+½)/B)·cᵤcᵥ/B. Колір удвічі рідший (4:2:0).
 //! Межі клаптиків згладжуються (`smooth`). Уся арифметика, крім косинусів, ціла.
@@ -24,7 +25,7 @@ use std::sync::OnceLock;
 pub const LONG: usize = 73;
 const MB: usize = 16;
 /// Скільки списків у кадрі.
-const LISTS: usize = 7;
+const LISTS: usize = 8;
 
 type Mv = (i32, i32);
 
@@ -131,33 +132,47 @@ impl Picture {
 
 // ---------- хвилі ----------
 
-struct Waves {
-    /// cos[u][x], уже з множником cᵤ/√B.
+/// Матриця перетворення вздовж однієї осі, клаптик b×b.
+struct Axis {
+    /// Ряд хвилі u: [u][x].
     cos: Vec<f32>,
     /// Те саме, [x][u].
     soc: Vec<f32>,
-    /// Порядок частот: від найповільніших.
-    scan: Vec<usize>,
 }
 
-fn waves(b: usize) -> &'static Waves {
-    static W: [OnceLock<Waves>; 2] = [const { OnceLock::new() }; 2];
-    W[(b == 16) as usize].get_or_init(|| {
-        let c = |u: usize, x: usize| {
+/// Осі: 0 - косинуси на весь клаптик, 1 - дві половинки зі своїми косинусами (хвилі через одну).
+const AXES: usize = 2;
+/// Ядра: вісь для x і вісь для y, тобто 8×8, чотири 4×4, 4×8 і 8×4. Для 16×16 запис бере лише нульове.
+const CORES: [(usize, usize); 4] = [(0, 0), (1, 1), (1, 0), (0, 1)];
+
+fn axis(b: usize, kind: usize) -> &'static Axis {
+    static W: [OnceLock<Axis>; 2 * AXES] = [const { OnceLock::new() }; 2 * AXES];
+    W[(b == 16) as usize * AXES + kind].get_or_init(|| {
+        let pi = std::f64::consts::PI;
+        let cos = |u: usize, x: usize, b: usize| {
             let k = if u == 0 { 1.0 } else { 2f64.sqrt() } / (b as f64).sqrt();
-            ((std::f64::consts::PI * u as f64 * (x as f64 + 0.5) / b as f64).cos() * k) as f32
+            (pi * u as f64 * (x as f64 + 0.5) / b as f64).cos() * k
         };
+        let c = |u: usize, x: usize| {
+            (match kind {
+                0 => cos(u, x, b),
+                _ => if x / (b / 2) == u % 2 { cos(u / 2, x % (b / 2), b / 2) } else { 0.0 },
+            }) as f32
+        };
+        Axis { cos: (0..b * b).map(|i| c(i / b, i % b)).collect(), soc: (0..b * b).map(|i| c(i % b, i / b)).collect() }
+    })
+}
+
+/// Порядок частот: навскіс, змійкою, від найповільніших.
+fn order(b: usize) -> &'static [usize] {
+    static W: [OnceLock<Vec<usize>>; 2] = [const { OnceLock::new() }; 2];
+    W[(b == 16) as usize].get_or_init(|| {
         let mut scan: Vec<usize> = (0..b * b).collect();
-        // Навскіс, змійкою.
         scan.sort_by_key(|&i| {
             let (u, v) = (i % b, i / b);
             (u + v, if (u + v) % 2 == 0 { u } else { v })
         });
-        Waves {
-            cos: (0..b * b).map(|i| c(i / b, i % b)).collect(),
-            soc: (0..b * b).map(|i| c(i % b, i / b)).collect(),
-            scan,
-        }
+        scan
     })
 }
 
@@ -176,20 +191,20 @@ fn turn<const B: usize>(a: &[f32; 256], m: &[f32]) -> [f32; 256] {
     out
 }
 
-fn both(a: &[f32; 256], m: &[f32], b: usize) -> [f32; 256] {
-    if b == 16 { turn::<16>(&turn::<16>(a, m), m) } else { turn::<8>(&turn::<8>(a, m), m) }
+fn both(a: &[f32; 256], mx: &[f32], my: &[f32], b: usize) -> [f32; 256] {
+    if b == 16 { turn::<16>(&turn::<16>(a, mx), my) } else { turn::<8>(&turn::<8>(a, mx), my) }
 }
 
 /// Рівні в порядку частот -> добавка до клаптика.
-fn unwave(levels: &[i32], b: usize, step: f32) -> [i32; 256] {
+fn unwave(levels: &[i32], b: usize, step: f32, core: usize) -> [i32; 256] {
     let mut out = [0i32; 256];
     if levels.is_empty() {
         return out;
     }
-    let w = waves(b);
     let mut a = [0f32; 256];
-    levels.iter().zip(&w.scan).for_each(|(&m, &i)| a[i] = m as f32 * step);
-    let a = both(&a, &w.cos, b);
+    levels.iter().zip(order(b)).for_each(|(&m, &i)| a[i] = m as f32 * step);
+    let (x, y) = CORES[core];
+    let a = both(&a, &axis(b, x).cos, &axis(b, y).cos, b);
     out.iter_mut().zip(a).for_each(|(o, v)| *o = (v + 0.5).floor() as i32);
     out
 }
@@ -390,6 +405,9 @@ impl Shape {
     }
 }
 
+/// Крок для кольору відносно світла.
+const TINT: f32 = 0.8;
+
 fn steps(delta: f64, key: bool, fine: bool) -> f32 {
     (delta * if key { 0.75 } else { 1.0 } * if fine { 0.6 } else { 1.0 }) as f32
 }
@@ -508,6 +526,12 @@ impl Segment {
         let mut next = |c: usize, b: usize| -> Result<&[i32], EvalError> {
             lists[c].next().filter(|l| l.len() <= b * b).map(|l| &l[..]).ok_or_else(short)
         };
+        // Ядро світлого клаптика записане, лише якщо хвилі є.
+        let mut cores = f[7].iter().flatten().copied();
+        let mut core = |l: &[i32]| match l {
+            [] => Ok(0),
+            _ => cores.next().filter(|k| (0..CORES.len() as i32).contains(k)).map(|k| k as usize).ok_or_else(short),
+        };
         let mut patch = BLANK;
         for my in 0..s.mh {
             for mx in 0..s.mw {
@@ -526,7 +550,8 @@ impl Segment {
                         let (px, py) = (x + q % 2 * 8, y + q / 2 * 8);
                         let g = kind()? as usize;
                         guess(&cur.0[0], px, py, b, g, q != 3, &mut patch.y);
-                        add(&mut patch.y[..b * b], &unwave(next(0, b)?, b, step));
+                        let l = next(0, b)?;
+                        add(&mut patch.y[..b * b], &unwave(l, b, step, core(l)?));
                         cur.0[0].put(px, py, b, &patch.y[..b * b]);
                     }
                     let g = kind()? as usize;
@@ -556,17 +581,19 @@ impl Segment {
                     s.set(mx, my, Some(mv));
                     follow(prev, x, y, &mv, &mut patch);
                     if t == 1 {
-                        add(&mut patch.y, &unwave(next(0, 16)?, 16, step));
+                        let l = next(0, 16)?;
+                        add(&mut patch.y, &unwave(l, 16, step, core(l)?));
                     } else if t > 1 {
                         for q in 0..4 {
-                            add_at(&mut patch.y, q, &unwave(next(0, 8)?, 8, step));
+                            let l = next(0, 8)?;
+                            add_at(&mut patch.y, q, &unwave(l, 8, step, core(l)?));
                         }
                     }
                     cur.0[0].put(x, y, 16, &patch.y);
                 }
                 for c in 0..2 {
                     if t > 0 {
-                        add(&mut patch.c[c], &unwave(next(c + 1, 8)?, 8, step));
+                        add(&mut patch.c[c], &unwave(next(c + 1, 8)?, 8, step * TINT, 0));
                     }
                     cur.0[c + 1].put(x / 2, y / 2, 8, &patch.c[c]);
                 }
@@ -594,12 +621,23 @@ fn add_at(p: &mut [u8; 256], q: usize, r: &[i32; 256]) {
 // ---------- запис ----------
 
 /// Скільки помилки (у квадратах кроку) варта одна двійкова цифра.
-const PRICE: f32 = 0.16;
+const PRICE: f32 = 0.12;
+/// Наскільки помилка кольору дорожча за помилку світла: одна точка кольору - це чотири точки екрана.
+const COLOR: f32 = 2.0;
+
+impl Coded {
+    /// Номер ядра, якщо його треба записати.
+    fn core(&self) -> Option<i32> {
+        (!self.levels.is_empty()).then_some(self.core as i32)
+    }
+}
 
 struct Coded {
     levels: Vec<i32>,
     add: [i32; 256],
     bits: f32,
+    core: usize,
+    cost: f32,
 }
 
 fn log2(v: i32) -> f32 {
@@ -607,45 +645,169 @@ fn log2(v: i32) -> f32 {
     T.get_or_init(|| (0..4096).map(|v| (v.max(1) as f32).log2()).collect())[v.min(4095) as usize]
 }
 
-fn bits_of(m: i32) -> f32 {
-    if m == 0 { 0.4 } else { 3.2 + 1.8 * log2(m) }
+/// Види списків хвиль: світло 16×16, світло 8×8, колір.
+const KINDS: usize = 3;
+const PLACES: usize = 12;
+const HEATS: usize = 6;
+/// Знаки: 0 - кінець списку, 1 - нуль, 2.. - рівень за модулем, останній - усе більше.
+const SIGNS: usize = 12;
+
+/// Скільки двійкових цифр справді займе рівень після таких сусідів: рахується з уже записаних клаптиків.
+/// Потрібне лише запису, читач про це не знає.
+struct Rates {
+    seen: Vec<[f32; SIGNS]>,
+    bits: Vec<[f32; SIGNS]>,
+    /// Те саме для ядер: [намальований][8×8 чи 16×16].
+    core_seen: [[f32; CORES.len()]; 4],
+    core_bits: [[f32; CORES.len()]; 4],
 }
 
-/// Різниця -> рівні хвиль. Рівень зменшується, якщо точність не варта місця.
-fn wave(diff: &[i32], b: usize, step: f32) -> Coded {
-    let w = waves(b);
-    let mut a = [0f32; 256];
-    diff.iter().zip(&mut a).for_each(|(d, a)| *a = *d as f32);
-    let a = both(&a, &w.soc, b);
-    // Усе дрібне: хвиль тут не буде.
-    if a[..b * b].iter().all(|v| v.abs() < 0.5 * step) {
-        return Coded { levels: vec![], add: [0; 256], bits: 0.4 };
+/// Де в списку: 0, 1, 2, 3-4, 5-7 ...
+fn place(k: usize) -> usize {
+    static T: OnceLock<Vec<u8>> = OnceLock::new();
+    T.get_or_init(|| (0..=256).map(|k| [0, 1, 2, 3, 5, 8, 12, 18, 28, 42, 64, 110].iter().rposition(|&p| k >= p).unwrap() as u8).collect())[k] as usize
+}
+
+/// Що було щойно: рівень останньої хвилі (0, 1, 2+) і затухаюча сума попередніх.
+#[derive(Clone, Copy, Default)]
+struct Trail {
+    last: usize,
+    sum: u32,
+}
+
+impl Trail {
+    fn after(self, m: i32) -> Trail {
+        Trail { last: m.min(2) as usize, sum: self.sum * 3 / 4 + m.min(8) as u32 * 16 }
     }
-    let mut levels = Vec::with_capacity(b * b);
-    let mut bits = 0.6;
-    let (mut gain, mut best, mut keep, mut keep_bits) = (0f32, 0f32, 0, bits);
-    for (k, &i) in w.scan.iter().enumerate() {
+    fn cell(self, kind: usize, k: usize) -> usize {
+        let heat = match self.sum {
+            0..6 => 0,
+            6..14 => 1,
+            14..26 => 2,
+            26..44 => 3,
+            44..80 => 4,
+            _ => 5,
+        };
+        ((kind * PLACES + place(k)) * 3 + self.last) * HEATS + heat
+    }
+}
+
+impl Rates {
+    fn new() -> Rates {
+        let n = KINDS * PLACES * 3 * HEATS;
+        let seen = (0..n)
+            .map(|i| {
+                let (heat, last) = ((i % HEATS) as f32, i / HEATS % 3);
+                let zero = 0.85 - 0.13 * heat;
+                let end = if last > 0 { 0.2 } else if i / HEATS / 3 % PLACES == 0 { 0.4 } else { 0.0 };
+                let r = 0.3 + 0.07 * heat;
+                std::array::from_fn(|s| match s {
+                    0 => 4.0 * end,
+                    1 => 4.0 * (1.0 - end) * zero,
+                    _ => 4.0 * (1.0 - end) * (1.0 - zero) * (1.0 - r) * r.powi(s as i32 - 2),
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut r = Rates { bits: vec![[0.0; SIGNS]; n], seen, core_seen: [[1.0; CORES.len()]; 4], core_bits: [[0.0; CORES.len()]; 4] };
+        r.refresh(1.0);
+        r
+    }
+    /// Перераховує ціни; `keep` - скільки ваги лишити старому.
+    fn refresh(&mut self, keep: f32) {
+        self.refresh_cores(keep);
+        for (n, b) in self.seen.iter_mut().zip(&mut self.bits) {
+            let sum: f32 = n.iter().sum::<f32>() + 0.3;
+            for (s, (n, b)) in n.iter_mut().zip(b).enumerate() {
+                *b = (sum / (*n + 0.3 / SIGNS as f32)).log2() + if s > 1 { 1.0 } else { 0.0 };
+                *n *= keep;
+            }
+        }
+    }
+    fn refresh_cores(&mut self, keep: f32) {
+        for (n, b) in self.core_seen.iter_mut().zip(&mut self.core_bits) {
+            let sum: f32 = n.iter().sum::<f32>() + 0.1 * n.len() as f32;
+            for (n, b) in n.iter_mut().zip(b) {
+                *b = (sum / (*n + 0.1)).log2();
+                *n *= keep;
+            }
+        }
+    }
+    fn count(&mut self, kind: usize, levels: &[i32]) {
+        let mut t = Trail::default();
+        for (k, m) in levels.iter().enumerate() {
+            let m = m.abs();
+            self.seen[t.cell(kind, k)][(m as usize + 1).min(SIGNS - 1)] += 1.0;
+            t = t.after(m);
+        }
+        self.seen[t.cell(kind, levels.len())][0] += 1.0;
+    }
+    fn of(&self, cell: usize, m: i32) -> f32 {
+        let far = m - (SIGNS as i32 - 2);
+        self.bits[cell][(m as usize + 1).min(SIGNS - 1)] + if far < 0 { 0.0 } else { 1.0 + 2.0 * log2(far + 1) }
+    }
+}
+
+/// Різниця -> рівні хвиль. Шукає найдешевший шлях: помилка + ціна запису, де ціна рівня залежить
+/// від попередніх (тому не кожна хвиля окремо, а три найкращі шляхи: після 0, після 1 і після більшого).
+fn wave(diff: &[f32; 256], b: usize, step: f32, core: usize, kind: usize, price: f32, rates: &Rates) -> Coded {
+    let scan = order(b);
+    let (x, y) = CORES[core];
+    let a = both(diff, &axis(b, x).soc, &axis(b, y).soc, b);
+    let none = rates.bits[Trail::default().cell(kind, 0)][0];
+    let nothing = || Coded { levels: vec![], add: [0; 256], bits: none, core: 0, cost: price * none };
+    // Далі самі дрібні: хвиль там не буде.
+    let Some(end) = scan.iter().rposition(|&i| a[i].abs() >= 0.5 * step) else { return nothing() };
+    #[derive(Clone, Copy)]
+    struct Path {
+        cost: f32,
+        bits: f32,
+        trail: Trail,
+    }
+    // Помилка рахується відносно «самі нулі», тож кінець списку нічого не додає.
+    let mut now: [Option<Path>; 3] = [Some(Path { cost: 0.0, bits: 0.0, trail: Trail::default() }), None, None];
+    let mut back = [[(0u8, 0i32); 3]; 256];
+    let mut best = (price * none, 0, 0, none);
+    for (k, &i) in scan[..=end].iter().enumerate() {
         let q = a[i].abs() / step;
         let top = (q + 0.5) as i32;
-        let cost = |m: i32| (q - m as f32).powi(2) + PRICE * bits_of(m);
-        if top == 0 {
-            levels.push(0);
-            bits += bits_of(0);
-            gain -= PRICE * bits_of(0);
-            continue;
+        let mut next: [Option<Path>; 3] = [None; 3];
+        for (from, p) in now.iter().enumerate() {
+            let Some(p) = p else { continue };
+            let cell = p.trail.cell(kind, k);
+            for m in [0, top - 1, top] {
+                if m < 0 || (top == 0 && m != 0) {
+                    continue;
+                }
+                let bits = rates.of(cell, m);
+                let e = m as f32;
+                let cost = p.cost + e * (e - 2.0 * q) + price * bits;
+                let to = m.min(2) as usize;
+                if next[to].is_none_or(|n| cost < n.cost) {
+                    next[to] = Some(Path { cost, bits: p.bits + bits, trail: p.trail.after(m) });
+                    back[k][to] = (from as u8, m);
+                }
+            }
         }
-        let m = [0, top - 1, top].into_iter().min_by(|x, y| cost(*x).total_cmp(&cost(*y))).unwrap();
-        levels.push(if a[i] < 0.0 { -m } else { m });
-        bits += bits_of(m);
-        // Виграш проти «далі самі нулі»: де він найбільший, там і зупиняємось.
-        gain += q * q - cost(m);
-        if m != 0 && gain > best {
-            (best, keep, keep_bits) = (gain, k + 1, bits);
+        for (to, p) in next.iter().enumerate().skip(1) {
+            let Some(p) = p else { continue };
+            let close = rates.bits[p.trail.cell(kind, k + 1)][0];
+            if p.cost + price * close < best.0 {
+                best = (p.cost + price * close, k + 1, to, p.bits + close);
+            }
         }
+        now = next;
     }
-    levels.truncate(keep);
-    let add = unwave(&levels, b, step);
-    Coded { levels, add, bits: if keep == 0 { 0.4 } else { keep_bits } }
+    let (cost, n, mut at, bits) = best;
+    if n == 0 {
+        return nothing();
+    }
+    let mut levels = vec![0; n];
+    for k in (0..n).rev() {
+        let (from, m) = back[k][at];
+        levels[k] = if a[scan[k]] < 0.0 { -m } else { m };
+        at = from as usize;
+    }
+    Coded { levels, add: [0; 256], bits, core, cost }
 }
 
 fn sad(a: &[u8], b: &[u8]) -> i32 {
@@ -663,14 +825,19 @@ struct Choice {
     guess: Vec<i32>,
     patch: Patch,
     waves: [Vec<Vec<i32>>; 3],
+    cores: Vec<i32>,
 }
 
+#[derive(Clone, Copy)]
 struct Job<'a> {
     src: &'a Picture,
     prev: &'a Picture,
     step: f32,
     price: f32,
     motion: bool,
+    rates: Option<&'a Rates>,
+    delta: f64,
+    key: bool,
 }
 
 fn mv_bits(d: Mv) -> f32 {
@@ -686,6 +853,33 @@ fn part(p: &[u8; 256], q: usize) -> [u8; 64] {
 }
 
 impl Job<'_> {
+    fn with<'a>(&'a self, fine: bool, rates: &'a Rates) -> Job<'a> {
+        let step = steps(self.delta, self.key, fine);
+        Job { step, price: PRICE * step * step, rates: Some(rates), ..*self }
+    }
+    fn wave(&self, d: &[i32], b: usize, kind: usize, drawn: bool) -> Coded {
+        let (step, price) = if kind == 2 { (self.step * TINT, self.price / COLOR) } else { (self.step, self.price) };
+        let (price, rates) = (price / (step * step), self.rates.unwrap());
+        let mut a = [0f32; 256];
+        d.iter().zip(&mut a).for_each(|(d, a)| *a = *d as f32);
+        let mut best = wave(&a, b, step, 0, kind, price, rates);
+        if kind < 2 && !best.levels.is_empty() {
+            let bits = &rates.core_bits[drawn as usize * 2 + (b == 16) as usize];
+            best.bits += bits[0];
+            best.cost += price * bits[0];
+            for core in 1..if b == 8 { CORES.len() } else { 1 } {
+                let mut c = wave(&a, b, step, core, kind, price, rates);
+                c.bits += bits[core];
+                c.cost += price * bits[core];
+                if !c.levels.is_empty() && c.cost < best.cost {
+                    best = c;
+                }
+            }
+        }
+        best.add = unwave(&best.levels, b, step, best.core);
+        best
+    }
+
     fn source(&self, x: usize, y: usize) -> Patch {
         let c = |k: usize| *self.src.0[k].get::<8>(x / 2, y / 2).as_flattened().first_chunk().unwrap();
         Patch { y: *self.src.0[0].get::<16>(x, y).as_flattened().first_chunk().unwrap(), c: [c(1), c(2)] }
@@ -748,11 +942,13 @@ impl Job<'_> {
     /// Дописує хвилі до здогаду `patch` і рахує ціну.
     fn finish(&self, want: &Patch, kind: usize, mv: [Mv; 4], mut patch: Patch, head: f32) -> Choice {
         let mut w: [Vec<Vec<i32>>; 3] = Default::default();
+        let mut cores = vec![];
         let mut bits = head;
         let mut d = [0i32; 256];
         if kind == 1 {
             d.iter_mut().zip(want.y.iter().zip(&patch.y)).for_each(|(d, (a, b))| *d = *a as i32 - *b as i32);
-            let c = wave(&d, 16, self.step);
+            let c = self.wave(&d, 16, 0, false);
+            cores.extend(c.core());
             add(&mut patch.y, &c.add);
             bits += c.bits;
             w[0].push(c.levels);
@@ -760,7 +956,8 @@ impl Job<'_> {
             for q in 0..4 {
                 let (a, b) = (part(&want.y, q), part(&patch.y, q));
                 d.iter_mut().zip(a.iter().zip(&b)).for_each(|(d, (a, b))| *d = *a as i32 - *b as i32);
-                let c = wave(&d[..64], 8, self.step);
+                let c = self.wave(&d[..64], 8, 1, false);
+                cores.extend(c.core());
                 add_at(&mut patch.y, q, &c.add);
                 bits += c.bits;
                 w[0].push(c.levels);
@@ -768,16 +965,16 @@ impl Job<'_> {
         }
         for k in 0..2 {
             d.iter_mut().zip(want.c[k].iter().zip(&patch.c[k])).for_each(|(d, (a, b))| *d = *a as i32 - *b as i32);
-            let c = wave(&d[..64], 8, self.step);
+            let c = self.wave(&d[..64], 8, 2, false);
             add(&mut patch.c[k], &c.add);
             bits += c.bits;
             w[k + 1].push(c.levels);
         }
-        Choice { kind, cost: self.loss(want, &patch) + self.price * bits, mv, guess: vec![], patch, waves: w }
+        Choice { kind, cost: self.loss(want, &patch) + self.price * bits, mv, guess: vec![], patch, waves: w, cores }
     }
 
     fn loss(&self, a: &Patch, b: &Patch) -> f32 {
-        ssd(&a.y, &b.y) + ssd(&a.c[0], &b.c[0]) + ssd(&a.c[1], &b.c[1])
+        ssd(&a.y, &b.y) + COLOR * (ssd(&a.c[0], &b.c[0]) + ssd(&a.c[1], &b.c[1]))
     }
 
     fn chroma_guess(&self, cur: &Picture, want: &Patch, x: usize, y: usize) -> (usize, [[u8; 64]; 2]) {
@@ -811,10 +1008,11 @@ impl Job<'_> {
         for (_, g, o) in pick(cur, &want.y, x, y, 16, true) {
             let mut d = [0i32; 256];
             d.iter_mut().zip(want.y.iter().zip(&o)).for_each(|(d, (a, b))| *d = *a as i32 - *b as i32);
-            let c = wave(&d, 16, self.step);
+            let c = self.wave(&d, 16, 0, true);
             let mut p = Patch { y: o, c: chroma };
             add(&mut p.y, &c.add);
             let mut r = self.finish(want, 4, [(0, 0); 4], p, c.bits + 5.0);
+            r.cores = c.core().into_iter().collect();
             r.waves[0] = vec![c.levels];
             r.guess = vec![g as i32, cg as i32];
             if best.as_ref().is_none_or(|b| r.cost < b.cost) {
@@ -822,6 +1020,7 @@ impl Job<'_> {
             }
         }
         let (mut p, mut bits, mut levels, mut guesses) = (Patch { y: [0; 256], c: chroma }, 6.0, vec![], vec![]);
+        let mut cores = vec![];
         for q in 0..4 {
             let (px, py) = (x + q % 2 * 8, y + q / 2 * 8);
             let want8 = part(&want.y, q);
@@ -829,7 +1028,7 @@ impl Job<'_> {
             for (_, g, o) in pick(cur, &want8, px, py, 8, q != 3) {
                 let mut d = [0i32; 64];
                 d.iter_mut().zip(want8.iter().zip(&o)).for_each(|(d, (a, b))| *d = *a as i32 - *b as i32);
-                let c = wave(&d, 8, self.step);
+                let c = self.wave(&d, 8, 1, true);
                 let mut o: [u8; 64] = o[..64].try_into().unwrap();
                 add(&mut o, &c.add);
                 let cost = ssd(&o, &want8) + self.price * c.bits;
@@ -841,12 +1040,14 @@ impl Job<'_> {
             cur.0[0].put(px, py, 8, &o);
             paste(&mut p.y, 16, q % 2 * 8, q / 2 * 8, 8, &o);
             bits += c.bits + 2.2;
+            cores.extend(c.core());
             levels.push(c.levels);
             guesses.push(g);
         }
         guesses.push(cg as i32);
         let mut r = self.finish(want, 5, [(0, 0); 4], p, bits);
         r.waves[0] = levels;
+        r.cores = cores;
         r.guess = guesses;
         let b = best.unwrap();
         if r.cost < b.cost { r } else { b }
@@ -906,7 +1107,7 @@ impl Job<'_> {
         let mut p = BLANK;
         follow(self.prev, x, y, &[expect; 4], &mut p);
         let loss = self.loss(want, &p);
-        let skip = Choice { kind: 0, cost: loss + self.price * 0.3, mv: [expect; 4], guess: vec![], patch: p, waves: Default::default() };
+        let skip = Choice { kind: 0, cost: loss + self.price * 0.3, mv: [expect; 4], guess: vec![], patch: p, waves: Default::default(), cores: vec![] };
         if self.close(loss) {
             return skip;
         }
@@ -961,18 +1162,16 @@ pub fn encode(frames: &[Picture], moves: &[Mv], delta37: i64, motion: bool) -> (
     let mut cur = Picture(frames[0].0.clone());
     let mut last: Vec<Option<Mv>> = Vec::new();
     let mut total = 0;
+    let mut rates = Rates::new();
     for (i, src) in frames.iter().enumerate() {
         let key = i == 0;
         let prev = cur.clone();
         let mut s = Shape::new(&cur);
         let (mw, mh) = (s.mw, s.mh);
         let mut lists: [Vec<Vec<i32>>; LISTS] = Default::default();
-        (0..4).for_each(|k| lists[k] = vec![vec![]; mh]);
+        [0, 1, 2, 3, 7].iter().for_each(|&k| lists[k] = vec![vec![]; mh]);
         let cam = (moves[i].0 * 4, moves[i].1 * 4);
-        let job = |fine: bool| {
-            let step = steps(delta, key, fine);
-            Job { src, prev: &prev, step, price: PRICE * step * step, motion }
-        };
+        let base = Job { src, prev: &prev, delta, key, motion, step: 0.0, price: 0.0, rates: None };
         let old = |mx: i32, my: i32| {
             let inside = mx >= 0 && my >= 0 && mx < mw as i32 && my < mh as i32;
             inside.then(|| last.get((my as usize * 2 * mw + mx as usize) * 2).copied().flatten()).flatten()
@@ -982,7 +1181,7 @@ pub fn encode(frames: &[Picture], moves: &[Mv], delta37: i64, motion: bool) -> (
             .map(|my| {
                 let mut left = None;
                 let one = |mx: usize| {
-                    let want = job(false).source(mx * MB, my * MB);
+                    let want = base.source(mx * MB, my * MB);
                     let fine = flat(&want);
                     let found = (!key).then(|| {
                         let (x, y) = (mx as i32, my as i32);
@@ -994,7 +1193,7 @@ pub fn encode(frames: &[Picture], moves: &[Mv], delta37: i64, motion: bool) -> (
                                 from.push(m);
                             }
                         }
-                        let f = job(fine).inter(&want, mx * MB, my * MB, &from, expect);
+                        let f = base.with(fine, &rates).inter(&want, mx * MB, my * MB, &from, expect);
                         left = Some(f.mv);
                         f
                     });
@@ -1005,7 +1204,7 @@ pub fn encode(frames: &[Picture], moves: &[Mv], delta37: i64, motion: bool) -> (
             .collect();
         for (my, row) in ready.into_iter().enumerate() {
             for (mx, (want, fine, found)) in row.into_iter().enumerate() {
-                let c = job(fine).choose(&mut cur, &want, mx, my, &s, found);
+                let c = base.with(fine, &rates).choose(&mut cur, &want, mx, my, &s, found);
                 let (x, y) = (mx * MB, my * MB);
                 cur.0[0].put(x, y, 16, &c.patch.y);
                 (0..2).for_each(|k| cur.0[k + 1].put(x / 2, y / 2, 8, &c.patch.c[k]));
@@ -1030,13 +1229,22 @@ pub fn encode(frames: &[Picture], moves: &[Mv], delta37: i64, motion: bool) -> (
                     _ => {}
                 }
                 s.set(mx, my, (c.kind < 4).then_some(c.mv));
-                for (l, w) in lists[4..].iter_mut().zip(c.waves) {
+                let at = (c.kind > 3) as usize * 2 + matches!(c.kind, 1 | 4) as usize;
+                c.cores.iter().for_each(|&k| rates.core_seen[at][k as usize] += 1.0);
+                lists[7][my].extend(c.cores);
+                for (k, (l, w)) in lists[4..7].iter_mut().zip(c.waves).enumerate() {
+                    let kind = if k > 0 { 2 } else { !matches!(c.kind, 1 | 4) as usize };
+                    w.iter().for_each(|w| rates.count(kind, w));
                     l.extend(w);
                 }
+            }
+            if key {
+                rates.refresh(1.0);
             }
         }
         smooth(&mut cur, &s, delta);
         last = s.mv;
+        rates.refresh(0.7);
         o.open();
         for (k, l) in lists.iter().enumerate() {
             o.open();
@@ -1044,7 +1252,7 @@ pub fn encode(frames: &[Picture], moves: &[Mv], delta37: i64, motion: bool) -> (
                 o.open();
                 r.iter().for_each(|&v| o.int(v as i64));
                 o.close();
-                if k > 3 {
+                if (4..7).contains(&k) {
                     total += r.iter().filter(|v| **v != 0).count();
                 }
             }
