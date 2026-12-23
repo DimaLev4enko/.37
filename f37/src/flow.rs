@@ -1,12 +1,15 @@
 //! Відео v1: кадр = попередній кадр, у якому кожен клаптик переїхав, + хвилі там, де змінилось.
 //!
-//! Шматок (до 73 кадрів) = `[N, Δ, [кадри]]`, перший кадр малюється з нуля. Кадр:
-//! `[[типи], [здогади], [рух x], [рух y], [світло], [синява], [червоність]]`
+//! Шматок (до 73 кадрів) = `[N, Δ, [черга], [кадри]]`, перший кадр малюється з нуля. Черга - пари
+//! (номер кадру, його крок у 37-х частках Δ) у порядку запису. Опорні кадри - найближчий уже готовий
+//! з минулого і, якщо є, з майбутнього. Кадр:
+//! `[[типи], [здогади], [рух x], [рух y], [світло], [синява], [червоність], [звідки]]`
 //! - типи: рядки клаптиків 16×16, число = вид + 6·(дрібний крок):
 //!   0 - як було (рух як у сусідів, хвиль нема), 1/2 - переїхав, хвилі 16×16 або 8×8,
 //!   3 - чотири четвертинки їдуть окремо, 4/5 - намальований заново, 16×16 або 8×8;
 //! - здогади: для намальованих - як продовжити сусідні точки (див. `guess`), останнє число - для кольору;
 //! - рух: у чвертях точки, різниця з рухом сусідів;
+//! - звідки (лише коли опорних два): 0 - середнє обох, 1 - минуле, 2 - майбутнє;
 //! - світло, синява, червоність: списки хвиль за зростанням частоти, до останньої ненульової.
 //!
 //! клаптик(x, y) += Σ n·крок·cos(πu(x+½)/B)·cos(πv(y+½)/B)·cᵤcᵥ/B. Колір удвічі рідший (4:2:0).
@@ -366,107 +369,45 @@ const BLANK: Patch = Patch { y: [0; 256], c: [[0; 64]; 2] };
 
 // ---------- здогад за сусідами ----------
 
-/// Нахили: на скільки 32-х часток точки зсувається взірець за рядок (або за стовпець).
-const SLOPES: [i32; 8] = [-26, -17, -10, -5, 5, 10, 17, 26];
-const GUESSES: usize = 7 + 2 * SLOPES.len();
+const GUESSES: usize = 6;
 
-fn fill(out: &mut [u8], b: usize, f: impl Fn(usize, usize) -> i32) {
-    for (j, o) in out.chunks_exact_mut(b).take(b).enumerate() {
-        o.iter_mut().enumerate().for_each(|(i, o)| *o = f(i, j).clamp(0, 255) as u8);
-    }
-}
-
-/// Уже готові точки довкола клаптика: спільні для всіх здогадів.
-struct Edges {
-    b: usize,
-    /// Кут, далі 2·b точок угорі (і праворуч) або зліва (і нижче).
-    up: [i32; 34],
-    left: [i32; 34],
-}
-
-impl Edges {
-    /// `wide`, `tall` - чи готові точки праворуч угорі та ліворуч унизу; інакше повторюється остання.
-    fn new(p: &Plane, x: usize, y: usize, b: usize, wide: bool, tall: bool) -> Edges {
-        let mut e = Edges { b, up: [128; 34], left: [128; 34] };
-        if y > 0 {
-            let n = if wide { (2 * b).min(p.w - x) } else { b };
-            let row = &p.d[(y - 1) * p.w + x..][..n];
-            e.up[1..].iter_mut().enumerate().for_each(|(i, u)| *u = row[i.min(n - 1)] as i32);
-        }
-        if x > 0 {
-            let n = if tall { (2 * b).min(p.h - y) } else { b };
-            e.left[1..].iter_mut().enumerate().for_each(|(j, l)| *l = p.d[(y + j.min(n - 1)) * p.w + x - 1] as i32);
-        }
-        match (y > 0, x > 0) {
-            (true, true) => e.up[0] = p.d[(y - 1) * p.w + x - 1] as i32,
-            (true, false) => {
-                e.up[0] = e.up[1];
-                e.left.fill(e.up[1]);
-            }
-            (false, true) => e.up.fill(e.left[1]),
-            _ => {}
-        }
-        e.left[0] = e.up[0];
-        e
-    }
-
-    /// 0 - середнє, 1 - вниз, 2 - вправо, 3 - нахил, 4 - плавно між краями, 5 - навскіс униз-вліво,
-    /// 6 - навскіс униз-вправо, далі взірець згори під кожним із `SLOPES`, потім так само зліва.
-    fn guess(&self, kind: usize, out: &mut [u8]) {
-        let (b, n) = (self.b, self.b as i32);
-        let (up, left, corner) = (&self.up[1..], &self.left[1..], self.up[0]);
-        match kind {
-            0 => {
-                let mean = (up[..b].iter().sum::<i32>() + left[..b].iter().sum::<i32>() + n) / (2 * n);
-                fill(out, b, |_, _| mean);
-            }
-            1 => fill(out, b, |i, _| up[i]),
-            2 => fill(out, b, |_, j| left[j]),
-            3 => fill(out, b, |i, j| up[i] + left[j] - corner),
-            4 => fill(out, b, |i, j| {
-                let (ii, jj) = (i as i32, j as i32);
-                ((n - 1 - ii) * left[j] + (ii + 1) * up[b - 1] + (n - 1 - jj) * up[i] + (jj + 1) * left[b - 1] + n) / (2 * n)
-            }),
-            5 => fill(out, b, |i, j| (up[i + j] + 2 * up[i + j + 1] + up[(i + j + 2).min(2 * b)] + 2) / 4),
-            6 => self.slant(&self.up, &self.left, -32, false, out),
-            _ => {
-                let k = (kind - 7) % (2 * SLOPES.len());
-                let d = SLOPES[k % SLOPES.len()];
-                if k < SLOPES.len() {
-                    self.slant(&self.up, &self.left, d, false, out);
-                } else {
-                    self.slant(&self.left, &self.up, d, true, out);
-                }
-            }
+/// Продовжує вже готові точки згори і зліва: 0 - середнє, 1 - вниз, 2 - вправо, 3 - нахил,
+/// 4 - плавно між краями, 5 - навскіс униз-вліво.
+fn guess(p: &Plane, x: usize, y: usize, b: usize, kind: usize, wide: bool, out: &mut [u8]) {
+    let up_ok = y > 0;
+    let left_ok = x > 0;
+    let mut up = [128i32; 33];
+    let mut left = [128i32; 16];
+    if up_ok {
+        // Точки праворуч угорі є не завжди: тоді повторюємо останню.
+        let n = if wide { (2 * b).min(p.w - x) } else { b };
+        for i in 0..2 * b + 1 {
+            up[i] = p.d[(y - 1) * p.w + x + i.min(n - 1)] as i32;
         }
     }
-
-    /// Точки краю `main` їдуть навскіс усередину; `flip` - край зліва, а не згори.
-    fn slant(&self, main: &[i32; 34], side: &[i32; 34], d: i32, flip: bool, out: &mut [u8]) {
-        const O: usize = 16;
-        let b = self.b;
-        // Край, продовжений за кут: там лежать точки іншого краю, на які вказує нахил.
-        let mut line = [0i32; O + 34];
-        line[O..].copy_from_slice(main);
-        if d < 0 {
-            for k in 1..=(b as i32 * -d) >> 5 {
-                line[O - k as usize] = side[((k * 32 - d / 2) / -d) as usize];
-            }
-        }
-        if b == 16 && d.abs() > 5 {
-            // Великий клаптик: дрібний шум краю не розтягуємо смугами.
-            let old = line;
-            let from = O - if d < 0 { (b * -d as usize) >> 5 } else { 0 };
-            (from + 1..O + 2 * b).for_each(|i| line[i] = (old[i - 1] + 2 * old[i] + old[i + 1] + 2) >> 2);
-        }
-        for j in 0..b {
-            let at = (j as i32 + 1) * d;
-            let (whole, part) = ((O as i32 + 1 + (at >> 5)) as usize, at & 31);
-            let l: &[i32] = &line[whole..whole + b + 1];
-            for i in 0..b {
-                let v = (((32 - part) * l[i] + part * l[i + 1] + 16) >> 5) as u8;
-                out[if flip { i * b + j } else { j * b + i }] = v;
-            }
+    if left_ok {
+        left[..b].iter_mut().enumerate().for_each(|(j, l)| *l = p.d[(y + j) * p.w + x - 1] as i32);
+    }
+    match (up_ok, left_ok) {
+        (true, false) => left.fill(up[0]),
+        (false, true) => up.fill(left[0]),
+        _ => {}
+    }
+    let corner = if up_ok && left_ok { p.d[(y - 1) * p.w + x - 1] as i32 } else { up[0] };
+    let n = b as i32;
+    let mean = (up[..b].iter().sum::<i32>() + left[..b].iter().sum::<i32>() + n) / (2 * n);
+    for j in 0..b {
+        for i in 0..b {
+            let (ii, jj) = (i as i32, j as i32);
+            let v = match kind {
+                0 => mean,
+                1 => up[i],
+                2 => left[j],
+                3 => up[i] + left[j] - corner,
+                4 => ((n - 1 - ii) * left[j] + (ii + 1) * up[b - 1] + (n - 1 - jj) * up[i] + (jj + 1) * left[b - 1] + n) / (2 * n),
+                _ => (up[i + j] + 2 * up[i + j + 1] + up[(i + j + 2).min(2 * b)] + 2) / 4,
+            };
+            out[j * b + i] = v.clamp(0, 255) as u8;
         }
     }
 }
@@ -647,7 +588,6 @@ impl Segment {
         for (i, (f, &(t, q))) in self.frames.iter().zip(&self.order).enumerate() {
             let mut cur = spare.pop().unwrap_or_else(|| Picture::new(w, h));
             self.frame(f, i == 0, self.delta * q as f64 / 37.0, &refs(&ready, t), &mut cur)?;
-            dbg_sum(t, &cur);
             ready[t] = Some(cur);
             while let Some(p) = ready.get(shown).and_then(|p| p.as_ref()) {
                 if !each(p) {
@@ -690,13 +630,13 @@ impl Segment {
                     for q in 0..256 / (b * b) {
                         let (px, py) = (x + q % 2 * 8, y + q / 2 * 8);
                         let g = kind()? as usize;
-                        Edges::new(&cur.0[0], px, py, b, b == 16 || q != 3, b == 8 && q == 0).guess(g, &mut patch.y);
+                        guess(&cur.0[0], px, py, b, g, q != 3, &mut patch.y);
                         add(&mut patch.y[..b * b], &unwave(next(0, b)?, b, step));
                         cur.0[0].put(px, py, b, &patch.y[..b * b]);
                     }
                     let g = kind()? as usize;
                     for c in 1..3 {
-                        Edges::new(&cur.0[c], x / 2, y / 2, 8, true, false).guess(g, &mut patch.c[c - 1]);
+                        guess(&cur.0[c], x / 2, y / 2, 8, g, true, &mut patch.c[c - 1]);
                     }
                 } else {
                     let dir = if refs.two { dirs.next().filter(|d| (0..3).contains(d)).ok_or_else(short)? as u8 } else { 1 };
@@ -951,10 +891,11 @@ impl Job<'_> {
     }
 
     fn chroma_guess(&self, cur: &Picture, want: &Patch, x: usize, y: usize) -> (usize, [[u8; 64]; 2]) {
-        let edges = [1, 2].map(|k| Edges::new(&cur.0[k], x / 2, y / 2, 8, true, false));
         let tries = (0..GUESSES).map(|g| {
             let mut c = [[0u8; 64]; 2];
-            (0..2).for_each(|k| edges[k].guess(g, &mut c[k]));
+            for k in 0..2 {
+                guess(&cur.0[k + 1], x / 2, y / 2, 8, g, true, &mut c[k]);
+            }
             (sad(&c[0], &want.c[0]) + sad(&c[1], &want.c[1]), g, c)
         });
         let (_, g, c) = tries.min_by_key(|t| t.0).unwrap();
@@ -964,12 +905,11 @@ impl Job<'_> {
     /// Намалювати заново. `cur` змінюється лише на місці самого клаптика.
     fn fresh(&self, cur: &mut Picture, want: &Patch, x: usize, y: usize) -> Choice {
         let (cg, chroma) = self.chroma_guess(cur, want, x, y);
-        let pick = |cur: &Picture, want: &[u8], px, py, b: usize, wide, tall| {
-            let edges = Edges::new(&cur.0[0], px, py, b, wide, tall);
+        let pick = |cur: &Picture, want: &[u8], px, py, b: usize, wide| {
             let mut list: Vec<(i32, usize, [u8; 256])> = (0..GUESSES)
                 .map(|g| {
                     let mut o = [0u8; 256];
-                    edges.guess(g, &mut o);
+                    guess(&cur.0[0], px, py, b, g, wide, &mut o);
                     (sad(&o[..b * b], want), g, o)
                 })
                 .collect();
@@ -978,7 +918,7 @@ impl Job<'_> {
             list
         };
         let mut best: Option<Choice> = None;
-        for (_, g, o) in pick(cur, &want.y, x, y, 16, true, false) {
+        for (_, g, o) in pick(cur, &want.y, x, y, 16, true) {
             let mut d = [0i32; 256];
             d.iter_mut().zip(want.y.iter().zip(&o)).for_each(|(d, (a, b))| *d = *a as i32 - *b as i32);
             let c = wave(&d, 16, self.step);
@@ -996,7 +936,7 @@ impl Job<'_> {
             let (px, py) = (x + q % 2 * 8, y + q / 2 * 8);
             let want8 = part(&want.y, q);
             let mut top: Option<(f32, Coded, [u8; 64], i32)> = None;
-            for (_, g, o) in pick(cur, &want8, px, py, 8, q != 3, q == 0) {
+            for (_, g, o) in pick(cur, &want8, px, py, 8, q != 3) {
                 let mut d = [0i32; 64];
                 d.iter_mut().zip(want8.iter().zip(&o)).for_each(|(d, (a, b))| *d = *a as i32 - *b as i32);
                 let c = wave(&d, 8, self.step);
@@ -1205,14 +1145,13 @@ struct Turn {
     q: i32,
 }
 
-fn env(n: &str, d: f64) -> f64 {
-    std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
-}
+/// Через скільки кадрів стоять кадри, що спираються лише на минуле.
+const JUMP: usize = 8;
+/// Крок у 37-х частках: на кадр, від якого залежить менше інших, точність марнувати не варто.
+const CASCADE: [i32; 4] = [37, 50, 62, 76];
 
 /// Черга: спершу кадр через `jump`, потім посередині між готовими, і так до сусідніх.
 fn queue(n: usize) -> Vec<Turn> {
-    let jump = env("G", 8.0) as usize;
-    let q = [env("Q0", 37.0), env("Q1", 50.0), env("Q2", 62.0), env("Q3", 76.0)].map(|q| q as i32);
     let mut v = vec![Turn { t: 0, past: 0, next: None, wave: 0, q: 37 }];
     fn between(v: &mut Vec<Turn>, a: usize, b: usize, wave: usize, q: &[i32]) {
         if b - a < 2 {
@@ -1220,15 +1159,15 @@ fn queue(n: usize) -> Vec<Turn> {
         }
         let t = (a + b) / 2;
         v.push(Turn { t, past: a, next: Some(b), wave, q: q[0] });
-        between(v, a, t, wave + 1, &q[(q.len() > 1) as usize..]);
-        between(v, t, b, wave + 1, &q[(q.len() > 1) as usize..]);
+        between(v, a, t, wave + 1, &q[1..]);
+        between(v, t, b, wave + 1, &q[1..]);
     }
     let mut a = 0;
     while a + 1 < n {
-        let b = (a + jump).min(n - 1);
+        let b = (a + JUMP).min(n - 1);
         let wave = v.iter().map(|x| x.wave).max().unwrap() + 1;
-        v.push(Turn { t: b, past: a, next: None, wave, q: q[0] });
-        between(&mut v, a, b, wave + 1, &q[1..]);
+        v.push(Turn { t: b, past: a, next: None, wave, q: CASCADE[0] });
+        between(&mut v, a, b, wave + 1, &CASCADE[1..]);
         a = b;
     }
     v
@@ -1386,25 +1325,12 @@ pub fn encode(frames: &[Picture], moves: &[Mv], delta37: i64, motion: bool) -> (
                 frame(&frames[t.t], t, refs, &trail, delta * t.q as f64 / 37.0, motion)
             })
             .collect();
-        now.iter().zip(&made).for_each(|(t, d)| dbg_sum(t.t, &d.0));
         now.iter().zip(made).for_each(|(t, d)| done[t.t] = Some(d));
     }
-    if std::env::var("STAT").is_ok() {
-        let all = write(&turns, &done, delta37, 99).0.len();
-        let mut line = format!("усього {all}:");
-        for (k, n) in ["типи", "здогади", "рух x", "рух y", "світло", "синява", "червоність", "звідки"].iter().enumerate() {
-            line += &format!(" {n} {}", all as i64 - write(&turns, &done, delta37, k).0.len() as i64);
-        }
-        let mut c = [0; 12];
-        turns[1..].iter().for_each(|t| done[t.t].as_ref().unwrap().1[0].iter().flatten().for_each(|&k| c[k as usize] += 1));
-        let mut d = [0; 3];
-        turns[1..].iter().for_each(|t| done[t.t].as_ref().unwrap().1[7].iter().flatten().for_each(|&k| d[k as usize] += 1));
-        eprintln!("{line} | види {c:?} звідки {d:?}");
-    }
-    write(&turns, &done, delta37, 99)
+    write(&turns, &done, delta37)
 }
 
-fn write(turns: &[Turn], done: &[Option<(Picture, Lists)>], delta37: i64, skip: usize) -> (Vec<u8>, usize) {
+fn write(turns: &[Turn], done: &[Option<(Picture, Lists)>], delta37: i64) -> (Vec<u8>, usize) {
     let mut o = Writer::default();
     let mut total = 0;
     o.open();
@@ -1421,7 +1347,7 @@ fn write(turns: &[Turn], done: &[Option<(Picture, Lists)>], delta37: i64, skip: 
         o.open();
         for (k, l) in done[t.t].as_ref().unwrap().1.iter().enumerate() {
             o.open();
-            for r in l.iter().filter(|_| k != skip) {
+            for r in l {
                 o.open();
                 r.iter().for_each(|&v| o.int(v as i64));
                 o.close();
@@ -1444,12 +1370,5 @@ trait MinWith {
 impl MinWith for (f32, Mv) {
     fn min_with(self, cost: f32, m: Mv) -> Self {
         if cost < self.0 { (cost, m) } else { self }
-    }
-}
-
-fn dbg_sum(t: usize, p: &Picture) {
-    if std::env::var("CHK").is_ok() {
-        let h = p.0.iter().flat_map(|p| &p.d).fold(7u64, |h, &v| (h ^ v as u64).wrapping_mul(0x100000001b3));
-        eprintln!("CHK {t} {h:x}");
     }
 }
