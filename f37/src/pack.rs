@@ -5,9 +5,11 @@
 //! кодується по 4 біти змішувачем контекстів. Розпаковування дає рівно ті самі токени.
 //! Уся арифметика ціла, тож результат однаковий на будь-якій машині.
 //!
-//! Дані = блоки: байт (біт 0 - початок частини, біт 1 - контексти для кадрів, див. `grid`), u32 токенів, u32 байтів, біти.
+//! Дані = блоки: байт (біт 0 - початок частини, біт 1 - кадри відео, див. `flowpack`), u32 токенів, u32 байтів, біти.
 //! Блоки незалежні: рахуються паралельно, а відео читає свої частини окремо.
 
+use crate::flowpack::{self, Clip, Lists};
+use crate::tokens::{self, Writer};
 use crate::expr::{T_37, T_73, T_END, T_EXT, T_EXT2, T_LIST, T_PAD, T_REF, token_op};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -111,17 +113,111 @@ fn parse(nib: &[u8]) -> Parsed<'_> {
     Parsed { words, dict, len }
 }
 
+/// Для шматка відео v1: списки кадрів стискає `flowpack`, що знає їхній зміст. Інше - як `pack`.
+pub fn pack_grid(nib: &[u8]) -> Vec<u8> {
+    let packed = clip_of(nib).filter(|c| same(&clip_words(c), nib)).and_then(|c| flowpack::encode(&c));
+    let Some(bits) = packed else { return pack(nib) };
+    let mut out = vec![3];
+    out.extend((nib.len() as u32).to_le_bytes());
+    out.extend((bits.len() as u32).to_le_bytes());
+    out.extend(bits);
+    out
+}
+
+/// Токени -> списки кадрів, якщо це шматок `[N, Δ, [кадри]]`.
+fn clip_of(nib: &[u8]) -> Option<Clip> {
+    let p = parse(nib);
+    let int = |i: u32| {
+        let v = tokens::eval_item(p.dict[i as usize]).ok()?.round();
+        (v.abs() < 1e6).then_some(v as i32)
+    };
+    let values: Vec<Option<i32>> = (0..p.dict.len() as u32).map(int).collect();
+    let mut w = p.words.iter().copied();
+    let (Word::Open, Word::Item(n), Word::Item(delta), Word::Open) = (w.next()?, w.next()?, w.next()?, w.next()?) else {
+        return None;
+    };
+    let n = values[n as usize].filter(|n| *n >= 0)? as i64;
+    let mut frames = Vec::new();
+    while w.next()? == Word::Open {
+        let mut f = Lists::default();
+        for lists in &mut f {
+            if w.next()? != Word::Open {
+                return None;
+            }
+            while w.next()? == Word::Open {
+                let mut l = Vec::new();
+                while let Word::Item(i) = w.next()? {
+                    l.push(values[i as usize]?);
+                }
+                lists.push(l);
+            }
+        }
+        if w.next()? != Word::Close {
+            return None;
+        }
+        frames.push(f);
+    }
+    Some(Clip { n, delta: p.dict[delta as usize].to_vec(), frames })
+}
+
+/// Списки кадрів -> слова і словник, рівно як їх пише `flow`.
+fn clip_words(c: &Clip) -> (Vec<Word>, Vec<Vec<u8>>) {
+    let mut dict = vec![c.delta.clone()];
+    let mut ids: HashMap<i64, u32> = HashMap::new();
+    // Малі числа - через таблицю: їх мільйони.
+    let mut small = [u32::MAX; 256];
+    let mut writer = Writer::default();
+    let mut item = |v: i64| {
+        let near = usize::try_from(v + 128).ok().filter(|i| *i < 256);
+        if let Some(i) = near.filter(|i| small[*i] != u32::MAX) {
+            return Word::Item(small[i]);
+        }
+        let id = *ids.entry(v).or_insert_with(|| {
+            writer.out.clear();
+            writer.int(v);
+            dict.push(writer.out.clone());
+            dict.len() as u32 - 1
+        });
+        if let Some(i) = near {
+            small[i] = id;
+        }
+        Word::Item(id)
+    };
+    let mut w = vec![Word::Open, item(c.n), Word::Item(0), Word::Open];
+    for f in &c.frames {
+        w.push(Word::Open);
+        for lists in f {
+            w.push(Word::Open);
+            for l in lists {
+                w.push(Word::Open);
+                w.extend(l.iter().map(|&v| item(v as i64)));
+                w.push(Word::Close);
+            }
+            w.push(Word::Close);
+        }
+        w.push(Word::Close);
+    }
+    w.extend([Word::Close, Word::Close]);
+    (w, dict)
+}
+
+/// Чи дають слова рівно ці токени.
+fn same((words, dict): &(Vec<Word>, Vec<Vec<u8>>), mut nib: &[u8]) -> bool {
+    for w in words {
+        let t: &[u8] = match w {
+            Word::Open => &[T_LIST],
+            Word::Close => &[T_END],
+            Word::Raw(t) => std::slice::from_ref(t),
+            Word::Item(i) => &dict[*i as usize],
+        };
+        let Some(rest) = nib.strip_prefix(t) else { return false };
+        nib = rest;
+    }
+    nib.is_empty()
+}
+
 /// Одна частина (часто - весь файл) -> блоки.
 pub fn pack(nib: &[u8]) -> Vec<u8> {
-    pack_as(nib, false)
-}
-
-/// Для списків, схожих на таблицю: число пов'язане з тим, що стоїть на тому ж місці рядком вище.
-pub fn pack_grid(nib: &[u8]) -> Vec<u8> {
-    pack_as(nib, true)
-}
-
-fn pack_as(nib: &[u8], grid: bool) -> Vec<u8> {
     let p = parse(nib);
     let blocks: Vec<Vec<u8>> = p
         .words
@@ -129,8 +225,8 @@ fn pack_as(nib: &[u8], grid: bool) -> Vec<u8> {
         .zip(p.len.par_chunks(BLOCK))
         .enumerate()
         .map(|(i, (w, l))| {
-            let bits = encode(w, &p.dict, grid);
-            let mut out = vec![(i == 0) as u8 | (grid as u8) << 1];
+            let bits = encode(w, &p.dict);
+            let mut out = vec![(i == 0) as u8];
             out.extend(l.iter().sum::<u32>().to_le_bytes());
             out.extend((bits.len() as u32).to_le_bytes());
             out.extend(bits);
@@ -169,7 +265,7 @@ pub fn unpack_words(mut b: &[u8]) -> Option<Vec<(Vec<Word>, Vec<Vec<u8>>)>> {
     blocks
         .into_par_iter()
         .map(|(tokens, bits, grid)| {
-            let (w, d) = decode(bits, usize::MAX, grid)?;
+            let (w, d) = if grid { clip_words(&flowpack::decode(bits)?) } else { decode(bits, usize::MAX)? };
             let len = |w: &Word| if let Word::Item(i) = w { d[*i as usize].len() } else { 1 };
             (w.iter().map(len).sum::<usize>() == tokens).then_some((w, d))
         })
@@ -179,14 +275,21 @@ pub fn unpack_words(mut b: &[u8]) -> Option<Vec<(Vec<Word>, Vec<Vec<u8>>)>> {
 /// Вираз на місці `at` серед перших слів частини; далі нічого не розпаковується.
 pub fn first_item(b: &[u8], at: usize) -> Option<Vec<u8>> {
     let n = u32::from_le_bytes(b.get(5..HEAD)?.try_into().ok()?) as usize;
-    let (w, d) = decode(b.get(HEAD..HEAD.checked_add(n)?)?, at + 1, b[0] & 2 != 0)?;
+    let bits = b.get(HEAD..HEAD.checked_add(n)?)?;
+    let (w, d) = match (b[0] & 2 != 0, at) {
+        // Кількість кадрів видно без розпаковування.
+        (true, 1) => return Some(clip_words(&Clip { n: flowpack::peek(bits)?, delta: vec![], frames: vec![] }).1.pop()?),
+        (true, _) => clip_words(&flowpack::decode(bits)?),
+        _ => decode(bits, at + 1)?,
+    };
     if let Word::Item(i) = w.get(at)? { d.get(*i as usize).cloned() } else { None }
 }
 
 /// Чи починається частина з `]`.
 pub fn starts_with_close(b: &[u8]) -> Option<bool> {
     let n = u32::from_le_bytes(b.get(5..HEAD)?.try_into().ok()?) as usize;
-    Some(decode(b.get(HEAD..HEAD.checked_add(n)?)?, 1, b[0] & 2 != 0)?.0.first() == Some(&Word::Close))
+    let bits = b.get(HEAD..HEAD.checked_add(n)?)?;
+    Some(b[0] & 2 == 0 && decode(bits, 1)?.0.first() == Some(&Word::Close))
 }
 
 /// None - дані зіпсовані.
@@ -224,37 +327,9 @@ struct Around {
     near_len: u32,
     /// Середній номер виразу ×16: окремо для парних і непарних місць у списку.
     avg: [u32; 2],
-    /// Поточний список і попередній поруч (номери виразів).
-    row: Vec<u32>,
-    up: Vec<u32>,
 }
 
 impl Around {
-    /// Контексти для кадрів відео: місце в списку, що в ньому вже було і що рядком вище.
-    fn grid(&self) -> (u32, [u32; CTX]) {
-        let k = *self.index.last().unwrap();
-        // Номери йдуть за частотою, тож малий номер - маленьке число.
-        let near = |i: usize| self.row.len().checked_sub(i).map_or(0, |j| self.row[j].min(14) + 1);
-        let up = |d: i32| usize::try_from(k as i32 + d).ok().and_then(|j| self.up.get(j)).map_or(0, |v| v.min(&14) + 1);
-        let kind = self.index.get(3).copied().unwrap_or(0).min(7) + 8 * self.index.len().saturating_sub(4).min(3) as u32;
-        let [a, b, c, d] = [1, 2, 3, 4].map(near);
-        let sum = a + b + c + d + near(5) + near(6);
-        let len = self.up.len() as u32;
-        let first = self.row.first().copied().unwrap_or(99).min(20);
-        (kind, [
-            k,
-            mix(mix(1, a), k),
-            mix(mix(2, a), b),
-            mix(mix(mix(3, a), b), c),
-            mix(mix(4, sum), k / 2),
-            mix(mix(mix(5, up(0)), up(1)), a),
-            mix(mix(mix(6, up(-1)), up(0)), k.min(3)),
-            mix(mix(7, len), k),
-            mix(mix(mix(8, sum / 3), 32 - k.leading_zeros()), up(0).min(3)),
-            mix(mix(mix(9, first), k), a.min(4)),
-        ])
-    }
-
     fn push(&mut self, w: Word) {
         let code = match w {
             Word::Close => 0,
@@ -266,16 +341,13 @@ impl Around {
         match w {
             Word::Open => {
                 self.index.push(0);
-                self.row.clear();
             }
             Word::Close => {
-                self.up = std::mem::take(&mut self.row);
                 let n = if self.index.len() > 1 { self.index.pop().unwrap() } else { 0 };
                 self.near_len = 32 - n.leading_zeros();
                 *self.index.last_mut().unwrap() += 1;
             }
             Word::Item(i) => {
-                self.row.push(i);
                 let k = self.index.last_mut().unwrap();
                 let a = &mut self.avg[*k as usize & 1];
                 *a = *a - *a / 8 + i.min(40) * 16 / 8;
@@ -478,8 +550,8 @@ fn dictionary(c: &mut impl Coder, m: &mut Model, items: &[&[u8]]) -> Option<Vec<
 }
 
 /// Потік слів. При записі `src` - слова, при читанні лише їхня кількість.
-fn stream(c: &mut impl Coder, m: &mut Model, src: &[Word], n: usize, dict: usize, grid: bool) -> Option<Vec<Word>> {
-    let mut a = Around { w: [0; 4], index: vec![0], near_len: 0, avg: [64; 2], row: vec![], up: vec![] };
+fn stream(c: &mut impl Coder, m: &mut Model, src: &[Word], n: usize, dict: usize) -> Option<Vec<Word>> {
+    let mut a = Around { w: [0; 4], index: vec![0], near_len: 0, avg: [64; 2] };
     let mut out = Vec::new();
     for i in 0..n {
         let k = *a.index.last().unwrap();
@@ -488,7 +560,7 @@ fn stream(c: &mut impl Coder, m: &mut Model, src: &[Word], n: usize, dict: usize
         let [w1, w2, w3, w4] = a.w;
         let (own, other) = (a.avg[side], a.avg[1 - side]);
         let long = 32 - k.leading_zeros();
-        let (sel, ctx) = if grid { a.grid() } else { (sel, [
+        let ctx = [
             0,
             mix(1, w1),
             mix(2, w2),
@@ -499,7 +571,7 @@ fn stream(c: &mut impl Coder, m: &mut Model, src: &[Word], n: usize, dict: usize
             mix(mix(7, own / 4), long),
             mix(mix(8, own / 8), w1),
             mix(mix(9, own / 8), other / 8),
-        ]) };
+        ];
         m.start(sel, ctx);
         let w = src.get(i).copied().unwrap_or(Word::Close);
         let first = match w {
@@ -514,7 +586,7 @@ fn stream(c: &mut impl Coder, m: &mut Model, src: &[Word], n: usize, dict: usize
             1 => Word::Open,
             14 => {
                 let v = if let Word::Item(i) = w { i - NEAR } else { 0 };
-                Word::Item(number(c, m, if grid { 41 + sel % 8 * 2 } else { 34 + side as u32 * 2 }, if grid { k.min(20) } else { own / 16 }, v)?.checked_add(NEAR)?)
+                Word::Item(number(c, m, 34 + side as u32 * 2, own / 16, v)?.checked_add(NEAR)?)
             }
             15 => {
                 m.start(38, std::array::from_fn(|i| if i % 2 == 0 { w1 } else { mix(w1, w2) }));
@@ -531,7 +603,7 @@ fn stream(c: &mut impl Coder, m: &mut Model, src: &[Word], n: usize, dict: usize
     Some(out)
 }
 
-fn encode(words: &[Word], all: &[&[u8]], grid: bool) -> Vec<u8> {
+fn encode(words: &[Word], all: &[&[u8]]) -> Vec<u8> {
     // Свій словник блоку, найчастіші вирази перші.
     let mut freq: HashMap<u32, u32> = HashMap::new();
     for w in words {
@@ -548,12 +620,12 @@ fn encode(words: &[Word], all: &[&[u8]], grid: bool) -> Vec<u8> {
     let (mut m, mut c) = (Model::new(), Enc { lo: 0, hi: u32::MAX, out: vec![] });
     number(&mut c, &mut m, 32, 1, words.len() as u32);
     dictionary(&mut c, &mut m, &dict);
-    stream(&mut c, &mut m, &words, words.len(), dict.len(), grid);
+    stream(&mut c, &mut m, &words, words.len(), dict.len());
     c.out.extend_from_slice(&c.hi.to_be_bytes());
     c.out
 }
 
-fn decode(b: &[u8], most: usize, grid: bool) -> Option<(Vec<Word>, Vec<Vec<u8>>)> {
+fn decode(b: &[u8], most: usize) -> Option<(Vec<Word>, Vec<Vec<u8>>)> {
     let mut c = Dec { lo: 0, hi: u32::MAX, x: 0, src: b.iter() };
     for _ in 0..4 {
         c.x = c.x << 8 | *c.src.next()? as u32;
@@ -564,7 +636,7 @@ fn decode(b: &[u8], most: usize, grid: bool) -> Option<(Vec<Word>, Vec<Vec<u8>>)
         return None;
     }
     let dict = dictionary(&mut c, &mut m, &[])?;
-    let words = stream(&mut c, &mut m, &[], n.min(most), dict.len(), grid)?;
+    let words = stream(&mut c, &mut m, &[], n.min(most), dict.len())?;
     Some((words, dict))
 }
 
@@ -597,6 +669,74 @@ mod tests {
             let mut q = p.clone();
             q[i] ^= 0x55;
             let _ = unpack(&q);
+        }
+    }
+
+    /// Маленький, але повний шматок відео: усі види клаптиків.
+    fn clip() -> Clip {
+        let mut s = 73u32;
+        let mut rnd = |n: u32| {
+            s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (s >> 16) % n
+        };
+        let mut delta = Writer::default();
+        delta.ratio(370, 37 * 73);
+        let mut frames = Vec::new();
+        for k in 0..3 {
+            let mut f = Lists::default();
+            for _ in 0..5 {
+                (0..4).for_each(|i| f[i].push(vec![]));
+                for _ in 0..7 {
+                    let t = if k == 0 { 4 + rnd(2) } else { rnd(6) };
+                    f[0].last_mut().unwrap().push((t + 6 * rnd(2)) as i32);
+                    let (g, m, y) = [(0, 0, 0), (0, 1, 1), (0, 1, 4), (0, 4, 4), (2, 0, 1), (5, 0, 4)][t as usize];
+                    f[1].last_mut().unwrap().extend((0..g).map(|_| rnd(6) as i32));
+                    for i in 2..4 {
+                        f[i].last_mut().unwrap().extend((0..m).map(|_| rnd(90) as i32 - 45));
+                    }
+                    for (i, n) in [(4, y), (5, (t > 0) as usize), (6, (t > 0) as usize)] {
+                        for _ in 0..n {
+                            let most = if i == 4 && y == 1 { 257 } else { 65 };
+                            let mut l: Vec<i32> = (0..rnd(most)).map(|_| [0, 0, 1, -1, 5, -900][rnd(6) as usize]).collect();
+                            while l.last() == Some(&0) {
+                                l.pop();
+                            }
+                            f[i].push(l);
+                        }
+                    }
+                }
+            }
+            frames.push(f);
+        }
+        Clip { n: 3, delta: delta.out, frames }
+    }
+
+    #[test]
+    fn video_lists() {
+        let (words, dict) = clip_words(&clip());
+        let nib: Vec<u8> = words
+            .iter()
+            .flat_map(|w| match w {
+                Word::Open => vec![T_LIST],
+                Word::Close => vec![T_END],
+                Word::Raw(t) => vec![*t],
+                Word::Item(i) => dict[*i as usize].clone(),
+            })
+            .collect();
+        let p = pack_grid(&nib);
+        assert_eq!(p[0], 3, "списки мають піти через flowpack");
+        assert!(unpack(&p).unwrap() == nib);
+        assert_eq!(tokens::eval_item(&first_item(&p, 1).unwrap()).unwrap(), 3.0);
+        assert_eq!(starts_with_close(&p), Some(false));
+        // Не відео - звичайні блоки.
+        let other = [T_LIST, 0, 1, T_END];
+        assert_eq!(pack_grid(&other), pack(&other));
+        // Зіпсоване - помилка або інші числа, але не паніка.
+        for i in (0..p.len()).step_by(p.len() / 150 + 1) {
+            let mut q = p.clone();
+            q[i] ^= 0x55;
+            let _ = unpack(&q);
+            let _ = unpack(&p[..i]);
         }
     }
 

@@ -24,7 +24,7 @@ use std::sync::OnceLock;
 pub const LONG: usize = 73;
 const MB: usize = 16;
 /// Скільки списків у кадрі.
-const LISTS: usize = 7;
+const LISTS: usize = crate::flowpack::LISTS;
 
 type Mv = (i32, i32);
 
@@ -159,6 +159,11 @@ fn waves(b: usize) -> &'static Waves {
             scan,
         }
     })
+}
+
+/// Порядок частот клаптика b×b.
+pub(crate) fn scan(b: usize) -> &'static [usize] {
+    &waves(b).scan
 }
 
 /// out[u][y] = Σₓ a[y][x]·m[x][u]; рядки й стовпці міняються місцями, тож двічі - повне перетворення.
@@ -350,26 +355,28 @@ fn guess(p: &Plane, x: usize, y: usize, b: usize, kind: usize, wide: bool, out: 
 
 // ---------- стан кадру, спільний для запису і читання ----------
 
-struct Shape {
+pub(crate) struct Shape {
     /// Клаптиків у рядку і рядків.
-    mw: usize,
-    mh: usize,
+    pub mw: usize,
+    pub mh: usize,
     /// Рух кожної четвертинки; None - намальована заново.
-    mv: Vec<Option<Mv>>,
+    pub mv: Vec<Option<Mv>>,
     /// Типи клаптиків цього кадру.
     kind: Vec<u8>,
 }
 
 impl Shape {
     fn new(p: &Picture) -> Shape {
-        let (mw, mh) = (p.0[0].w / MB, p.0[0].h / MB);
+        Shape::sized(p.0[0].w / MB, p.0[0].h / MB)
+    }
+    pub fn sized(mw: usize, mh: usize) -> Shape {
         Shape { mw, mh, mv: vec![None; mw * mh * 4], kind: vec![0; mw * mh] }
     }
-    fn at(&self, x: i32, y: i32) -> Option<Mv> {
+    pub fn at(&self, x: i32, y: i32) -> Option<Mv> {
         if x < 0 || y < 0 || x >= 2 * self.mw as i32 { None } else { self.mv[y as usize * 2 * self.mw + x as usize] }
     }
     /// Очікуваний рух: середній із трьох сусідів. (x, y) - у четвертинках.
-    fn expect(&self, x: usize, y: usize, b: usize) -> Mv {
+    pub fn expect(&self, x: usize, y: usize, b: usize) -> Mv {
         let (x, y) = (x as i32, y as i32);
         let n = [self.at(x - 1, y), self.at(x, y - 1), self.at(x + b as i32, y - 1).or(self.at(x - 1, y - 1))];
         let known: Vec<Mv> = n.iter().flatten().copied().collect();
@@ -383,7 +390,7 @@ impl Shape {
         };
         (mid(|m| m.0), mid(|m| m.1))
     }
-    fn set(&mut self, mx: usize, my: usize, mv: Option<[Mv; 4]>) {
+    pub fn set(&mut self, mx: usize, my: usize, mv: Option<[Mv; 4]>) {
         for k in 0..4 {
             self.mv[(my * 2 + k / 2) * 2 * self.mw + mx * 2 + k % 2] = mv.map(|m| m[k]);
         }

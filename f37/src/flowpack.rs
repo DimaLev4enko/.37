@@ -1,6 +1,7 @@
 //! Стискач списків відео v1: знає, що число - це вид клаптика, рух чи хвиля, і де воно на картинці.
 
 use crate::flow::{Shape, scan};
+use rayon::prelude::*;
 use std::sync::OnceLock;
 
 pub const LISTS: usize = 7;
@@ -11,24 +12,9 @@ pub type Lists = [Vec<Vec<i32>>; LISTS];
 pub trait Coder {
     /// `p` - імовірність одиниці з 65536. При читанні `bit` ігнорується.
     fn bit(&mut self, p: u32, bit: u32) -> u32;
-    fn cat(&mut self, _: usize) {}
-}
-
-/// Лише рахує ціну (для дослідів).
-pub struct Cost {
-    pub sum: [f64; 24],
-    pub cnt: [usize; 24],
-    pub at: usize,
-}
-impl Coder for Cost {
-    fn bit(&mut self, p: u32, bit: u32) -> u32 {
-        let q = if bit == 1 { p } else { 65536 - p };
-        self.sum[self.at] -= (q as f64 / 65536.0).log2();
-        self.cnt[self.at] += 1;
-        bit
-    }
-    fn cat(&mut self, c: usize) {
-        self.at = c;
+    /// Дані скінчились раніше, ніж треба.
+    fn broken(&self) -> bool {
+        false
     }
 }
 
@@ -40,7 +26,6 @@ struct Luts {
     squash: Vec<u16>,
     stretch: Vec<i16>,
     rate: Vec<u32>,
-    conf: Vec<u16>,
     lr: Vec<i32>,
     q: Vec<u8>,
 }
@@ -70,8 +55,7 @@ fn luts() -> &'static Luts {
                 from += 1;
             }
         }
-        let rate = (0..1024).map(|n| (65536.0 / (n as f64 + par(4, 16) as f64 / 10.0)) as u32).collect();
-        let conf = (0..1024).map(|n| (256.0 * (n as f64 + par(6, 0) as f64 / 10.0) / (n as f64 + par(5, 0) as f64 / 10.0 + 1e-9)) as u16).collect();
+        let rate = (0..1024).map(|n| (65536.0 / (n as f64 + 1.6)) as u32).collect();
         let q = (0..1024).map(|i| match i {
             0..=4 => i as u8,
             5..=6 => 5,
@@ -85,8 +69,8 @@ fn luts() -> &'static Luts {
             361..=720 => 13,
             _ => 14,
         }).collect();
-        let lr = (0..1024).map(|n| par(2, 8) + par(13, 16) * par(14, 64) / (par(14, 64) + n)).collect();
-        Luts { lr, squash, stretch, rate, conf, q }
+        let lr = (0..1024).map(|n| 8 + 16 * 64 / (64 + n)).collect();
+        Luts { lr, squash, stretch, rate, q }
     })
 }
 
@@ -103,11 +87,8 @@ fn level(v: u32) -> u32 {
 }
 
 const SETS: usize = 3;
-/// Клітинок на вхід: 4096 контекстів по 16 вузлів.
-const REGION: usize = 1 << 16;
 
-#[derive(Clone)]
-struct Net<const N: usize> {
+struct Net<const N: usize, const R: usize> {
     t: Vec<u32>,
     w: Vec<[i32; N]>,
     wn: Vec<u16>,
@@ -121,21 +102,16 @@ struct Net<const N: usize> {
     l: &'static Luts,
 }
 
-const SEL: usize = 1024;
+const SEL: usize = 256;
 const APM: usize = 1024;
 
-pub fn par(i: usize, d: i32) -> i32 {
-    static P: OnceLock<Vec<Option<i32>>> = OnceLock::new();
-    P.get_or_init(|| (0..32).map(|i| std::env::var(format!("P{i}")).ok()?.parse().ok()).collect())[i].unwrap_or(d)
-}
-
-impl<const N: usize> Net<N> {
+impl<const N: usize, const R: usize> Net<N, R> {
     fn new(limit: u32) -> Self {
         let l = luts();
         let row: Vec<u16> = (0..33).map(|i| l.squash[(((i - 16) * 170) + TOP).clamp(0, 2 * TOP) as usize]).collect();
         Net {
-            t: vec![1 << 31; N * REGION],
-            w: vec![[par(0, 90) * 1000 / N as i32; N]; SETS * SEL * 16],
+            t: vec![1 << 31; N * R * 16],
+            w: vec![[90 * 1000 / N as i32; N]; SETS * SEL * 16],
             wn: vec![0; SETS * SEL * 16],
             top: vec![[65536 / SETS as i32; SETS]; 16],
             apm: row.iter().copied().cycle().take(33 * APM * 2).collect(),
@@ -147,19 +123,14 @@ impl<const N: usize> Net<N> {
         }
     }
 
-    fn cap(&mut self, cap: u32) {
-        self.t.iter_mut().for_each(|v| *v = *v & !1023 | (*v & 1023).min(cap));
-    }
-
     fn bit(&mut self, c: &mut impl Coder, node: u32, bit: u32) -> u32 {
         let l = self.l;
         let mut slot = [0usize; N];
         let mut st = [0i32; N];
         for i in 0..N {
-            slot[i] = i * REGION + (((self.ctx[i] & 4095) * 16 + node) as usize);
+            slot[i] = (i * R + (self.ctx[i] as usize & (R - 1))) * 16 + node as usize;
             let v = self.t[slot[i]];
-            if self.ctx[i] == 9999 { continue; }
-            st[i] = l.stretch[(v >> 16) as usize] as i32 * l.conf[(v & 1023) as usize] as i32 >> 8;
+            st[i] = l.stretch[(v >> 16) as usize] as i32;
         }
         let mut set = [0usize; SETS];
         let mut dots = [0i32; SETS];
@@ -191,7 +162,7 @@ impl<const N: usize> Net<N> {
         let y = (bit as i32) << 16;
         for k in 0..2 {
             let a = &mut self.apm[at[k]];
-            *a = (*a as i32 + ((y - bit as i32 - *a as i32) >> par(1, 6))) as u16;
+            *a = (*a as i32 + ((y - bit as i32 - *a as i32) >> 6)) as u16;
         }
         for s in 0..SETS {
             let e = y - l.squash[(dots[s] + TOP) as usize] as i32;
@@ -228,7 +199,7 @@ impl<const N: usize> Net<N> {
             }
             m += 1;
         }
-        let v = v.wrapping_sub(UNARY) + 1;
+        let v = v.wrapping_sub(UNARY).wrapping_add(1);
         let mut e = 0;
         while e < 20 && self.bit(c, (11 + e).min(13), (v >> (e + 1) != 0) as u32) == 1 {
             e += 1;
@@ -244,6 +215,8 @@ impl<const N: usize> Net<N> {
 // ---------- що вже відомо про картинку ----------
 
 const FEAT: usize = 6;
+/// Далі рух не буває.
+const FAR: i32 = 1 << 21;
 
 /// Клітинка 8×8 точок одного шару: середні величини хвиль по частотах, учетверо збільшені.
 #[derive(Clone, Copy)]
@@ -255,27 +228,24 @@ struct Cell {
 }
 const EMPTY: Cell = Cell { m: [0; 64], sum: 0, len: 0, sign: [0; 64] };
 
-#[derive(Clone)]
 struct Layer {
     w: usize,
     now: Vec<Cell>,
     old: Vec<Cell>,
 }
 
-#[derive(Clone)]
 pub struct Model {
-    kinds: Net<8>,
-    moves: Net<12>,
-    guess: Net<8>,
+    kinds: Net<8, 4096>,
+    moves: Net<12, 4096>,
+    guess: Net<8, 1024>,
     shape: Shape,
     last: Vec<Option<(i32, i32)>>,
     gmap: [Vec<u8>; 2],
-    coef: Net<20>,
+    coef: Net<16, 4096>,
     guessw: Vec<[i32; FEAT]>,
-    pmv: Vec<(i32, i32)>,
     gs: [i32; 5],
-    sign: Net<6>,
-    flag: Net<8>,
+    sign: Net<4, 2048>,
+    flag: Net<8, 2048>,
     mw: usize,
     mh: usize,
     layers: [Layer; 3],
@@ -307,13 +277,6 @@ fn moves(kind: i32) -> usize {
     }
 }
 
-/// Дані одного кадру підряд: при записі звідси беруться числа, при читанні сюди кладуться.
-#[derive(Default)]
-struct Feed<'a> {
-    src: Option<&'a Lists>,
-    at: [usize; LISTS],
-}
-
 impl Model {
     pub fn new(mw: usize, mh: usize) -> Model {
         let layer = |w: usize, h: usize| Layer { w, now: vec![EMPTY; w * h], old: vec![EMPTY; w * h] };
@@ -324,9 +287,9 @@ impl Model {
             shape: Shape::sized(mw, mh),
             last: vec![None; mw * mh * 4],
             gmap: [vec![6; mw * mh * 4], vec![6; mw * mh]],
-            coef: Net::new(par(3, 400) as u32),
+            coef: Net::new(400 as u32),
             guessw: vec![[3000, 2000, 1000, 300, 2000, 200]; 8 * 16],
-            pmv: vec![(0, 0); mw * mh], gs: [0; 5],
+            gs: [0; 5],
             sign: Net::new(400),
             flag: Net::new(255),
             mw,
@@ -338,20 +301,7 @@ impl Model {
         }
     }
 
-    /// Те саме знання, нова картинка (для навчання).
-    pub fn renew(&mut self, mw: usize, mh: usize, cap: u32) {
-        let mut m = Model::new(mw, mh);
-        std::mem::swap(&mut m.kinds, &mut self.kinds);
-        std::mem::swap(&mut m.moves, &mut self.moves);
-        std::mem::swap(&mut m.guess, &mut self.guess); m.guess.cap(cap);
-        std::mem::swap(&mut m.coef, &mut self.coef);
-        std::mem::swap(&mut m.sign, &mut self.sign);
-        std::mem::swap(&mut m.flag, &mut self.flag);
-        m.kinds.cap(cap); m.moves.cap(cap); m.coef.cap(cap); m.sign.cap(cap); m.flag.cap(cap);
-        *self = m;
-    }
-
-    pub fn frame(&mut self, c: &mut impl Coder, src: Option<&Lists>, key: bool) -> Lists {
+    pub fn frame(&mut self, c: &mut impl Coder, src: Option<&Lists>, key: bool) -> Option<Lists> {
         let mut out: Lists = Default::default();
         std::mem::swap(&mut self.kind, &mut self.kind_old);
         for l in &mut self.layers {
@@ -365,21 +315,21 @@ impl Model {
             (0..4).for_each(|k| out[k].push(vec![]));
             let mut col = [0usize; 4];
             for mx in 0..self.mw {
+                if c.broken() {
+                    return None;
+                }
                 let mut get = |k: usize| {
                     let v = src.and_then(|s| s[k][my].get(col[k])).copied().unwrap_or(0);
                     col[k] += 1;
                     v
                 };
-                c.cat(0);
                 let t = self.kind(c, mx, my, key, get(0));
                 out[0][my].push(t);
-                c.cat(1);
                 for i in 0..guesses(t) {
                     let v = self.guess(c, mx, my, i, t, out[1][my].last().copied().unwrap_or(0), get(1));
                     out[1][my].push(v);
                     self.gs[i] = v;
                 }
-                c.cat(2);
                 let mut big = [0u8; 2];
                 self.shape.set(mx, my, None);
                 if t % 6 == 0 {
@@ -403,7 +353,7 @@ impl Model {
                 }
             }
         }
-        out
+        Some(out)
     }
 
     fn near_kind(&self, mx: usize, my: usize) -> [u32; 5] {
@@ -528,14 +478,14 @@ impl Model {
                 dk[1] * 9 + hit,
                 dk[2] * 9 + hit + 512 * (dk[3] == dk[2]) as u32,
             ];
-            for i in 0..12 { if par(11, 0xfff) >> i & 1 == 0 { self.moves.ctx[i] = 9999; } }
             self.moves.sel = [kd, other, hit];
             self.moves.fix = [kd, other];
             let m = self.moves.count(c, 1, v[k].unsigned_abs());
             let neg = m != 0 && self.moves.bit(c, 0, (v[k] < 0) as u32) == 1;
             out[k] = if neg { -(m as i32) } else { m as i32 };
         }
-        let full = (e.0 + out[0], e.1 + out[1]);
+        let far = |v: i32| v.clamp(-FAR, FAR);
+        let full = (far(e.0 + out[0]), far(e.1 + out[1]));
         if four {
             self.shape.mv[qy * 2 * self.mw + qx] = Some(full);
         } else {
@@ -550,12 +500,10 @@ impl Model {
         let half = b / 8; // клітинок на бік
         let lay = &self.layers[pl];
         let w = lay.w;
-        let h = lay.now.len() / w;
-        let _ = h;
         // Сусіди зліва, згори і той самий кадр раніше.
         let (mut le, mut up, mut pr) = ([0u16; 64], [0u16; 64], [0u16; 64]);
         let (mut sl, mut su, mut sp) = (0u32, 0u32, 0u32);
-        let mut gather = |o: &mut [u16; 64], s: &mut u32, cell: &Cell| {
+        let gather = |o: &mut [u16; 64], s: &mut u32, cell: &Cell| {
             if cell.sum > 0 {
                 *s += cell.sum as u32;
                 o.iter_mut().zip(&cell.m).for_each(|(o, m)| *o += *m as u16);
@@ -612,7 +560,6 @@ impl Model {
         self.flag.sel = [cls, kd * 8 + class, qo];
         self.flag.fix = [cls, kd];
         let mut out: Vec<i32> = Vec::new();
-        c.cat(4 + pl);
         if self.flag.bit(c, 0, src.is_empty() as u32) == 1 {
             return out;
         }
@@ -635,21 +582,6 @@ impl Model {
             let (qh, qn, qt, qo) = (q(l, he), q(l, near[j] as u32 / 2), q(l, old[j] as u32 / 2), q(l, oth[j] as u32 / 4));
             let dq = d.min(15);
             let kq = 32 - (k as u32).leading_zeros(); // 0..8
-            self.coef.ctx = [
-                k as u32 * 8 + cls,
-                (qh * 15 + qn) * 8 + cls,
-                (qh * 16 + dq) * 8 + cls,
-                (qn * 15 + qt) * 8 + dq / 2,
-                (qn * 16 + dq) * 8 + cls,
-                (a1.min(3) * 4 + a2.min(3)) * 96 + q(l, recent / 4) * 8 + cls,
-                (u.min(7) * 8 + v.min(7)) as u32 * 36 + q(l, le[j] as u32 / half as u32 ).min(5) * 6 + q(l, up[j] as u32 / half as u32).min(5),
-                (nz.min(7) * 9 + kq) * 15 + kd,
-                (qh * 15 + if pl == 0 { qt } else { qo }) * 8 + cls,
-                (qn * 15 + q(l, tot)) * 8 + kq,
-                (q(l, he + near[j] as u32 / 4 + old[j] as u32 / 8) * 16 + dq) * 8 + cls,
-                (q(l, nz) * 15 + q(l, (sl + su) / 4)) * 8 + kq,
-                0, 0, 0, 0, 0, 0, 0, 0,
-            ];
             let f = [he as i32 * 4, near[j] as i32 * 2, old[j] as i32 * 2, oth[j] as i32, recent as i32 * 2, 16];
             let gw = cls as usize * 16 + dq as usize;
             let g = &self.guessw[gw];
@@ -659,30 +591,32 @@ impl Model {
             let rel = |len: u32| -> u32 { if len == 0 { 0 } else { let e = len * (n as u32 / 64); let k = k as u32; if k < e / 2 { 1 } else if k < e { 2 } else if k < e + e / 2 + 2 { 3 } else if k < 2 * e + 4 { 4 } else { 5 } } };
             let dir = |c: bool, o: usize| if c { q(l, mags[(v + 1) * W + u + 1 - o] as u32).min(5) } else { 6 };
             let (ma, mb) = (dir(u > 0, 1), dir(v > 0, W));
-            let near2 = |i: usize| self.coef.ctx[i];
-            let _ = near2;
-            let c12 = [
+            self.coef.ctx = [
+                k as u32 * 8 + cls,
+                (qh * 15 + qn) * 8 + cls,
+                (qn * 15 + qt) * 8 + dq / 2,
+                (a1.min(3) * 4 + a2.min(3)) * 96 + q(l, recent / 4) * 8 + cls,
+                (u.min(7) * 8 + v.min(7)) as u32 * 36 + q(l, le[j] as u32 / half as u32 ).min(5) * 6 + q(l, up[j] as u32 / half as u32).min(5),
+                (nz.min(7) * 9 + kq) * 15 + kd,
+                (qh * 15 + if pl == 0 { qt } else { qo }) * 8 + cls,
+                (qn * 15 + q(l, tot)) * 8 + kq,
+                (q(l, he + near[j] as u32 / 4 + old[j] as u32 / 8) * 16 + dq) * 8 + cls,
+                (q(l, nz) * 15 + q(l, (sl + su) / 4)) * 8 + kq,
                 (gg * 16 + low) * 4 + qh.min(3) + 512 * (b == 16) as u32 + 1024 * (pl > 0) as u32,
-                0,
                 (kd * 16 + dq) * 4 + qh.min(3) + 1024 * class,
                 eq * 32 + cls * 4 + a1.min(3),
                 (ma * 7 + mb) * 32 + cls * 4 + dq / 4,
                 (k as u32 / if b == 16 { 4 } else { 1 }) * 64 + qn.min(7) * 8 + cls,
                 (rel(lens.0) * 6 + rel(lens.1)) * 32 + cls * 4 + a1.min(3),
-                eq * 128 + dq * 8 + cls,
             ];
-            for i in 0..8 { self.coef.ctx[12 + i] = c12[i]; }
-            for i in 0..20 { if par(10, 0xfff) >> i & 1 == 0 { self.coef.ctx[i] = 9999; } }
             self.coef.sel = [cls, qh * 8 + kq.min(7), qn * 8 + class];
             self.coef.fix = [qh, k.min(63) as u32];
             // Останнє місце після нуля не може бути нулем.
             let must = k + 1 == n && out.last() == Some(&0);
             let truth = src.get(k).copied().unwrap_or(0);
-            c.cat(7 + pl);
             let m = if !must && self.coef.bit(c, 1, (truth != 0) as u32) == 0 {
                 0
             } else {
-                c.cat(10 + pl);
                 1 + self.coef.count(c, 2, truth.unsigned_abs().wrapping_sub(1))
             };
             let err = ((m.min(63) as i32) << 10) - ex;
@@ -690,7 +624,7 @@ impl Model {
             let sh = 32 - pw.leading_zeros() as i32;
             let g = &mut self.guessw[gw];
             for i in 0..FEAT {
-                g[i] = (g[i] + ((err as i64 * f[i] as i64) << 6 >> (sh + par(8, 6))) as i32).clamp(-60000, 60000);
+                g[i] = (g[i] + ((err as i64 * f[i] as i64) << 6 >> (sh + 6)) as i32).clamp(-60000, 60000);
             }
             a2 = a1;
             a1 = m;
@@ -700,14 +634,11 @@ impl Model {
                 k += 1;
                 continue;
             }
-            c.cat(16 + pl);
             let neg = {
                 let at = |g: bool, c: usize| if g { (lay.now[c].sign[j] + 1) as u32 } else { 1 };
-                let lay = &self.layers[pl];
-                let _ = lay;
                 let sg = at(x > 0, (y * w + x).wrapping_sub(1)) * 3 + at(y > 0, (y * w + x).wrapping_sub(w));
                 let low = (u.min(3) * 4 + v.min(3)) as u32;
-                self.sign.ctx = [cls, sg * 16 + low + 144 * (cls), low * 8 + cls, sg, 0, 0];
+                self.sign.ctx = [cls, sg * 16 + low + 144 * (cls), low * 8 + cls, sg];
                 self.sign.sel = [cls, 0, 0];
                 self.sign.fix = [0, 0];
                 self.sign.bit(c, 0, (truth < 0) as u32) == 1
@@ -725,9 +656,8 @@ impl Model {
             cell.sign[j] = if neg { -1 } else { 1 };
             k += 1;
             if k < n {
-                c.cat(13 + pl);
                 // Чи це вже все: той самий контекст, інший вузол.
-                if par(10, 0xfff) >> 5 & 1 == 1 { self.coef.ctx[5] = q(l, recent / 4) * 8 + cls; }
+                self.coef.ctx[3] = q(l, recent / 4) * 8 + cls;
                 if self.coef.bit(c, 0, (src.len() <= k) as u32) == 1 {
                     break;
                 }
@@ -748,4 +678,216 @@ impl Model {
         }
         out
     }
+}
+
+// ---------- біти ----------
+
+struct Enc {
+    lo: u32,
+    hi: u32,
+    out: Vec<u8>,
+}
+
+fn middle(lo: u32, hi: u32, p: u32) -> u32 {
+    lo + (((hi - lo) as u64 * p as u64) >> 16) as u32
+}
+
+impl Coder for Enc {
+    fn bit(&mut self, p: u32, bit: u32) -> u32 {
+        let mid = middle(self.lo, self.hi, p);
+        if bit == 1 { self.hi = mid } else { self.lo = mid + 1 }
+        while (self.lo ^ self.hi) >> 24 == 0 {
+            self.out.push((self.hi >> 24) as u8);
+            self.lo <<= 8;
+            self.hi = self.hi << 8 | 255;
+        }
+        bit
+    }
+}
+
+struct Dec<'a> {
+    lo: u32,
+    hi: u32,
+    x: u32,
+    src: std::slice::Iter<'a, u8>,
+    broken: bool,
+}
+
+impl Dec<'_> {
+    fn byte(&mut self) {
+        let b = self.src.next().copied();
+        self.broken |= b.is_none();
+        self.x = self.x << 8 | b.unwrap_or(0) as u32;
+    }
+}
+
+impl Coder for Dec<'_> {
+    fn bit(&mut self, p: u32, _: u32) -> u32 {
+        let mid = middle(self.lo, self.hi, p);
+        let bit = (self.x <= mid) as u32;
+        if bit == 1 { self.hi = mid } else { self.lo = mid + 1 }
+        while (self.lo ^ self.hi) >> 24 == 0 {
+            self.lo <<= 8;
+            self.hi = self.hi << 8 | 255;
+            self.byte();
+        }
+        bit
+    }
+    fn broken(&self) -> bool {
+        self.broken
+    }
+}
+
+// ---------- шматок відео ----------
+
+/// `[N, Δ, [кадри]]`: Δ лишається токенами.
+pub struct Clip {
+    pub n: i64,
+    pub delta: Vec<u8>,
+    pub frames: Vec<Lists>,
+}
+
+/// Чисел на одну смугу рядків: смуги рахуються паралельно.
+const STRIP: usize = 1 << 18;
+/// Більше клаптиків у кадрі не буває.
+const MOST: usize = 1 << 18;
+
+fn put(out: &mut Vec<u8>, mut v: usize) {
+    while v > 127 {
+        out.push(v as u8 | 128);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+fn take(b: &mut &[u8]) -> Option<usize> {
+    let mut v = 0;
+    for i in 0..5 {
+        let (&x, rest) = b.split_first()?;
+        *b = rest;
+        v |= ((x & 127) as usize) << (7 * i);
+        if x < 128 {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Кадр -> смуги рядків. None - списки не такі, як пише `flow`.
+fn strips(f: &Lists, mw: usize, cuts: &[usize]) -> Option<Vec<Lists>> {
+    let mut at = [0usize; LISTS];
+    let out = cuts
+        .windows(2)
+        .map(|c| {
+            let mut s: Lists = Default::default();
+            for my in c[0]..c[1] {
+                let row = f[0].get(my).filter(|r| r.len() == mw && r.iter().all(|t| (0..12).contains(t)))?;
+                let (mut need, mut waves) = ([0; 3], [0; 3]);
+                for &t in row {
+                    let (n, _, color) = layout(t);
+                    need = [need[0] + guesses(t), need[1] + moves(t), need[2] + moves(t)];
+                    waves = [waves[0] + n, waves[1] + color as usize, waves[2] + color as usize];
+                }
+                s[0].push(row.clone());
+                for k in 0..3 {
+                    let r = f[k + 1].get(my).filter(|r| r.len() == need[k])?;
+                    let fits = |v: &i32| if k == 0 { (0..8).contains(v) } else { v.abs() < 1 << 20 };
+                    if !r.iter().all(fits) {
+                        return None;
+                    }
+                    s[k + 1].push(r.clone());
+                    s[k + 4].extend_from_slice(f[k + 4].get(at[k]..at[k] + waves[k])?);
+                    at[k] += waves[k];
+                }
+                // Розмір списків світла має відповідати виду.
+                let mut l = s[4][s[4].len() - waves[0]..].iter();
+                for &t in row {
+                    let (n, b, _) = layout(t);
+                    if l.by_ref().take(n).any(|l| l.len() > b * b) {
+                        return None;
+                    }
+                }
+            }
+            let good = |l: &Vec<i32>| l.last() != Some(&0) && l.iter().all(|v| v.abs() < 1 << 20);
+            (s[4..].iter().flatten().all(good) && s[5..].iter().flatten().all(|l| l.len() <= 64)).then_some(s)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let whole = (0..4).all(|k| f[k].len() == *cuts.last().unwrap()) && (0..3).all(|k| f[k + 4].len() == at[k]);
+    whole.then_some(out)
+}
+
+/// None - це не схоже на списки `flow`: такі дані стискає звичайний `pack`.
+pub fn encode(clip: &Clip) -> Option<Vec<u8>> {
+    let first = clip.frames.first()?;
+    let (mh, mw) = (first[0].len(), first[0].first()?.len());
+    if mw == 0 || mw * mh > MOST {
+        return None;
+    }
+    let words: usize = clip.frames.iter().flatten().flatten().map(|l| l.len() + 2).sum();
+    let n = words.div_ceil(STRIP).clamp(1, mh);
+    let cuts: Vec<usize> = (0..=n).map(|i| i * mh / n).collect();
+    let frames = clip.frames.iter().map(|f| strips(f, mw, &cuts)).collect::<Option<Vec<_>>>()?;
+    let packed: Vec<Vec<u8>> = (0..n)
+        .into_par_iter()
+        .map(|i| {
+            let mut c = Enc { lo: 0, hi: u32::MAX, out: vec![] };
+            let mut m = Model::new(mw, cuts[i + 1] - cuts[i]);
+            for (k, f) in frames.iter().enumerate() {
+                m.frame(&mut c, Some(&f[i]), k == 0);
+            }
+            c.out.extend_from_slice(&c.hi.to_be_bytes());
+            c.out
+        })
+        .collect();
+    let mut out = Vec::new();
+    [clip.n as usize, clip.frames.len(), mw, mh, n, clip.delta.len()].into_iter().for_each(|v| put(&mut out, v));
+    out.extend_from_slice(&clip.delta);
+    packed.iter().for_each(|p| put(&mut out, p.len()));
+    packed.iter().for_each(|p| out.extend_from_slice(p));
+    Some(out)
+}
+
+/// Скільки кадрів обіцяє шматок; далі нічого не читається.
+pub fn peek(mut b: &[u8]) -> Option<i64> {
+    take(&mut b).map(|v| v as i64)
+}
+
+/// None - дані зіпсовані.
+pub fn decode(mut b: &[u8]) -> Option<Clip> {
+    let b = &mut b;
+    let mut head = [0; 6];
+    for v in &mut head {
+        *v = take(b)?;
+    }
+    let [n, frames, mw, mh, parts, delta] = head;
+    if mw == 0 || mh == 0 || mw.checked_mul(mh)? > MOST || frames > 1024 || !(1..=mh).contains(&parts) {
+        return None;
+    }
+    let tokens = b.get(..delta)?.to_vec();
+    *b = &b[delta..];
+    let lens = (0..parts).map(|_| take(b)).collect::<Option<Vec<_>>>()?;
+    let mut src = Vec::new();
+    for len in lens {
+        src.push(b.get(..len)?);
+        *b = &b[len..];
+    }
+    if !b.is_empty() {
+        return None;
+    }
+    let strips: Vec<Vec<Lists>> = src
+        .into_par_iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let mut c = Dec { lo: 0, hi: u32::MAX, x: 0, src: s.iter(), broken: false };
+            (0..4).for_each(|_| c.byte());
+            let mut m = Model::new(mw, (i + 1) * mh / parts - i * mh / parts);
+            (0..frames).map(|k| m.frame(&mut c, None, k == 0)).collect()
+        })
+        .collect::<Option<_>>()?;
+    let mut all: Vec<Lists> = (0..frames).map(|_| Lists::default()).collect();
+    for s in strips {
+        for (a, f) in all.iter_mut().zip(s) {
+            a.iter_mut().zip(f).for_each(|(a, l)| a.extend(l));
+        }
+    }
+    Some(Clip { n: n as i64, delta: tokens, frames: all })
 }
