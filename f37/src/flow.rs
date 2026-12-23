@@ -17,6 +17,7 @@ use crate::image::DELTA_DEN;
 use crate::pack::{self, Word};
 use crate::tokens::Writer;
 use crate::video::Cursor;
+use rayon::prelude::*;
 use std::sync::OnceLock;
 
 /// Кадрів у шматку, не більше.
@@ -66,21 +67,21 @@ impl Picture {
             let i = (y.min(h - 1) * w + x.min(w - 1)) * 3;
             crate::image::to_ycc(&rgb[i..i + 3])
         };
-        let (pw, ph) = (p.0[0].w, p.0[0].h);
-        for y in 0..ph / 2 {
+        let pw = p.0[0].w;
+        let [l, b, r] = &mut p.0;
+        let rows = l.d.par_chunks_exact_mut(pw * 2).zip(b.d.par_chunks_exact_mut(pw / 2)).zip(r.d.par_chunks_exact_mut(pw / 2));
+        rows.with_min_len(16).enumerate().for_each(|(y, ((l, b), r))| {
             for x in 0..pw / 2 {
                 let mut s = [2.0f32; 2];
                 for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     let c = at(2 * x + dx, 2 * y + dy);
-                    p.0[0].d[(2 * y + dy) * pw + 2 * x + dx] = (c[0] + 0.5) as u8;
+                    l[dy * pw + 2 * x + dx] = (c[0] + 0.5) as u8;
                     s[0] += c[1] + 128.0;
                     s[1] += c[2] + 128.0;
                 }
-                for k in 0..2 {
-                    p.0[k + 1].d[y * pw / 2 + x] = (s[k] / 4.0).clamp(0.0, 255.0) as u8;
-                }
+                [b[x], r[x]] = s.map(|s| (s / 4.0).clamp(0.0, 255.0) as u8);
             }
-        }
+        });
         p
     }
 
@@ -101,29 +102,29 @@ impl Picture {
                 })
                 .collect()
         };
-        let planes: Vec<Vec<f32>> = (0..3)
-            .map(|c| {
-                let p = &self.0[c];
-                let (ax, ay) = (axis(w, c > 0, ow), axis(h, c > 0, oh));
-                if c == 0 && (w, h) == (ow, oh) {
-                    return p.d.chunks_exact(p.w).take(h).flat_map(|r| r[..w].iter().map(|&v| v as f32)).collect();
-                }
-                let mut row = vec![0f32; p.w];
-                let mut out = Vec::with_capacity(ow * oh);
-                for from in &ay {
+        let axes = [(axis(w, false, ow), axis(h, false, oh)), (axis(w, true, ow), axis(h, true, oh))];
+        let mut rgb = vec![0u8; ow * oh * 3];
+        rgb.par_chunks_exact_mut(ow * 3).with_min_len(16).enumerate().for_each_init(
+            || (vec![0f32; self.0[0].w], [(); 3].map(|_| vec![0f32; ow])),
+            |(row, line), (oy, out)| {
+                for (c, o) in line.iter_mut().enumerate() {
+                    let p = &self.0[c];
+                    let (ax, ay) = &axes[c.min(1)];
+                    if c == 0 && (w, h) == (ow, oh) {
+                        o.iter_mut().zip(&p.d[oy * p.w..]).for_each(|(o, &v)| *o = v as f32);
+                        continue;
+                    }
                     row.fill(0.0);
-                    for &(y, q) in from {
+                    for &(y, q) in &ay[oy] {
                         row.iter_mut().zip(&p.d[y * p.w..][..p.w]).for_each(|(o, &v)| *o += q * v as f32);
                     }
-                    out.extend(ax.iter().map(|f| f.iter().map(|&(x, q)| row[x] * q).sum::<f32>()));
+                    o.iter_mut().zip(ax).for_each(|(o, f)| *o = f.iter().map(|&(x, q)| row[x] * q).sum());
                 }
-                out
-            })
-            .collect();
-        let mut rgb = vec![0u8; ow * oh * 3];
-        for (i, px) in rgb.chunks_exact_mut(3).enumerate() {
-            px.copy_from_slice(&crate::image::to_rgb([planes[0][i], planes[1][i] - 128.0, planes[2][i] - 128.0]));
-        }
+                for (i, px) in out.chunks_exact_mut(3).enumerate() {
+                    px.copy_from_slice(&crate::image::to_rgb([line[0][i], line[1][i] - 128.0, line[2][i] - 128.0]));
+                }
+            },
+        );
         rgb
     }
 }
@@ -396,8 +397,7 @@ fn steps(delta: f64, key: bool, fine: bool) -> f32 {
 /// Згладжує межі: лише там, де сходинка маленька, тобто її зробило округлення, а не малюнок.
 fn smooth(p: &mut Picture, s: &Shape, delta: f64) {
     let near = |a: Option<Mv>, b: Option<Mv>| matches!((a, b), (Some(a), Some(b)) if (a.0 - b.0).abs() < 4 && (a.1 - b.1).abs() < 4);
-    for c in 0..3 {
-        let pl = &mut p.0[c];
+    p.0.par_iter_mut().enumerate().for_each(|(c, pl)| {
         let (w, h) = (pl.w, pl.h);
         // Крок між межами в точках і четвертинок на крок.
         let unit = if c == 0 { 8 } else { 4 };
@@ -433,7 +433,7 @@ fn smooth(p: &mut Picture, s: &Shape, delta: f64) {
                 }
             }
         }
-    }
+    });
 }
 
 // ---------- читання ----------
@@ -668,7 +668,6 @@ struct Choice {
 struct Job<'a> {
     src: &'a Picture,
     prev: &'a Picture,
-    s: Shape,
     step: f32,
     price: f32,
     motion: bool,
@@ -853,40 +852,24 @@ impl Job<'_> {
         if r.cost < b.cost { r } else { b }
     }
 
-    fn choose(&self, cur: &mut Picture, want: &Patch, mx: usize, my: usize, key: bool, cam: Mv, last: Option<Mv>) -> Choice {
-        let (x, y) = (mx * MB, my * MB);
-        if key {
-            return self.fresh(cur, want, x, y);
-        }
-        let expect = self.s.expect(mx * 2, my * 2, 2);
+    /// Клаптик із попереднього кадру: найкращий рух і хвилі. Від сусідів у цьому кадрі не залежить,
+    /// тож рядки рахуються паралельно; `expect` - лише припущення, від чого відлічуватиметься рух.
+    /// None - досить самого зсуву (`still` - зсув, з яким різниці майже нема).
+    fn inter(&self, want: &Patch, x: usize, y: usize, from: &[Mv], expect: Mv) -> Inter {
         let mut p = BLANK;
-        follow(self.prev, x, y, &[expect; 4], &mut p);
-        let loss = self.loss(want, &p);
-        let skip = Choice { kind: 0, cost: loss + self.price * 0.3, mv: [expect; 4], guess: vec![], patch: p, waves: Default::default() };
-        // Майже без різниці: далі не шукаємо.
-        if loss < 384.0 * (self.step * 0.12).powi(2).min(1.0) {
-            return skip;
-        }
-        let mut best = skip;
-        let mut consider = |c: Choice| {
-            if c.cost < best.cost {
-                best = c;
+        for &m in &from[..from.len().min(3)] {
+            follow(self.prev, x, y, &[m; 4], &mut p);
+            if self.close(self.loss(want, &p)) {
+                return Inter { mv: m, best: None, left: 0 };
             }
-        };
-        let (mx2, my2) = (mx as i32 * 2, my as i32 * 2);
-        let mut from = vec![expect, (0, 0), cam];
-        from.extend(last);
-        from.extend([(-1, 0), (0, -1), (2, -1)].iter().filter_map(|d| self.s.at(mx2 + d.0, my2 + d.1)));
-        let (mv, whole) = if self.motion { self.search(&want.y, x, y, 16, &from, expect) } else { ((0, 0), f32::MAX) };
-        let mut p = BLANK;
+        }
+        let (mv, whole) = if self.motion { self.search(&want.y, x, y, 16, from, expect) } else { ((0, 0), f32::MAX) };
         follow(self.prev, x, y, &[mv; 4], &mut p);
         let left = sad(&p.y, &want.y);
         let head = 2.0 + mv_bits(minus(mv, expect));
         let one = self.finish(want, 1, [mv; 4], p.clone(), head);
         let two = self.finish(want, 2, [mv; 4], p, head + 0.5);
-        let good = one.cost.min(two.cost);
-        consider(one);
-        consider(two);
+        let mut best = if two.cost < one.cost { two } else { one };
         if self.motion && left > 256 * 2 {
             let mut parts = [(0, 0); 4];
             let mut sum = 0.0;
@@ -897,28 +880,63 @@ impl Job<'_> {
                 sum += c;
             }
             if sum < whole {
-                // Ціна руху - як її побачить читач: від сусідніх четвертинок.
-                let mut t = Shape { mw: self.s.mw, mh: self.s.mh, mv: self.s.mv.clone(), kind: vec![] };
-                t.set(mx, my, None);
-                let mut head = 3.0;
-                for (k, m) in parts.iter().enumerate() {
-                    let (qx, qy) = (mx * 2 + k % 2, my * 2 + k / 2);
-                    head += mv_bits(minus(*m, t.expect(qx, qy, 1)));
-                    t.mv[qy * 2 * t.mw + qx] = Some(*m);
-                }
+                // Ціна руху приблизно: від сусідньої четвертинки.
+                let near = [expect, parts[0], parts[0], parts[2]];
+                let head = parts.iter().zip(near).fold(3.0, |h, (m, n)| h + mv_bits(minus(*m, n)));
                 let mut p = BLANK;
                 follow(self.prev, x, y, &parts, &mut p);
-                consider(self.finish(want, 3, parts, p, head));
+                let c = self.finish(want, 3, parts, p, head);
+                if c.cost < best.cost {
+                    best = c;
+                }
             }
         }
-        // Малювати заново варто, лише коли з попереднього кадру вийшло не набагато краще за рівну пляму.
-        if good > 384.0 * self.step * self.step * 0.05 && left * 3 > dev(want) {
+        Inter { mv, best: Some(best), left }
+    }
+
+    /// Майже без різниці: далі не шукаємо.
+    fn close(&self, loss: f32) -> bool {
+        loss < 384.0 * (self.step * 0.12).powi(2).min(1.0)
+    }
+
+    fn choose(&self, cur: &mut Picture, want: &Patch, mx: usize, my: usize, s: &Shape, found: Option<Inter>) -> Choice {
+        let (x, y) = (mx * MB, my * MB);
+        let Some(found) = found else { return self.fresh(cur, want, x, y) };
+        let expect = s.expect(mx * 2, my * 2, 2);
+        let mut p = BLANK;
+        follow(self.prev, x, y, &[expect; 4], &mut p);
+        let loss = self.loss(want, &p);
+        let skip = Choice { kind: 0, cost: loss + self.price * 0.3, mv: [expect; 4], guess: vec![], patch: p, waves: Default::default() };
+        if self.close(loss) {
+            return skip;
+        }
+        let Some(best) = found.best else {
+            // Різниці майже нема, але рух не той, що очікує читач: його треба записати.
+            let mut p = BLANK;
+            follow(self.prev, x, y, &[found.mv; 4], &mut p);
+            let c = self.finish(want, 1, [found.mv; 4], p, 2.0 + mv_bits(minus(found.mv, expect)));
+            return if c.cost < skip.cost { c } else { skip };
+        };
+        let good = best.cost;
+        let mut best = if best.cost < skip.cost { best } else { skip };
+        // Малювати заново варто, лише коли попередній кадр помагає не краще за рівну пляму.
+        if good > 384.0 * self.step * self.step * 0.05 && found.left * REDO.0 > dev(want) * REDO.1 {
             let mut c = self.fresh(cur, want, x, y);
             c.cost += self.price * 3.0;
-            consider(c);
+            if c.cost < best.cost {
+                best = c;
+            }
         }
         best
     }
+}
+
+const REDO: (i32, i32) = (10, 7);
+
+struct Inter {
+    mv: Mv,
+    best: Option<Choice>,
+    left: i32,
 }
 
 /// Чи рівне місце: там будь-який слід видно, тож крок дрібніший.
@@ -951,16 +969,43 @@ pub fn encode(frames: &[Picture], moves: &[Mv], delta37: i64, motion: bool) -> (
         let mut lists: [Vec<Vec<i32>>; LISTS] = Default::default();
         (0..4).for_each(|k| lists[k] = vec![vec![]; mh]);
         let cam = (moves[i].0 * 4, moves[i].1 * 4);
-        for my in 0..mh {
-            for mx in 0..mw {
-                let mut j = Job { src, prev: &prev, s, step: 0.0, price: 0.0, motion };
-                let want = j.source(mx * MB, my * MB);
-                let fine = flat(&want);
-                j.step = steps(delta, key, fine);
-                j.price = PRICE * j.step * j.step;
-                let old = last.get((my * 2 * mw + mx) * 2).copied().flatten();
-                let c = j.choose(&mut cur, &want, mx, my, key, cam, old);
-                s = j.s;
+        let job = |fine: bool| {
+            let step = steps(delta, key, fine);
+            Job { src, prev: &prev, step, price: PRICE * step * step, motion }
+        };
+        let old = |mx: i32, my: i32| {
+            let inside = mx >= 0 && my >= 0 && mx < mw as i32 && my < mh as i32;
+            inside.then(|| last.get((my as usize * 2 * mw + mx as usize) * 2).copied().flatten()).flatten()
+        };
+        let ready: Vec<Vec<(Patch, bool, Option<Inter>)>> = (0..mh)
+            .into_par_iter()
+            .map(|my| {
+                let mut left = None;
+                let one = |mx: usize| {
+                    let want = job(false).source(mx * MB, my * MB);
+                    let fine = flat(&want);
+                    let found = (!key).then(|| {
+                        let (x, y) = (mx as i32, my as i32);
+                        let expect = left.or(old(x, y)).unwrap_or(cam);
+                        let mut from = vec![expect];
+                        let near = [old(x, y), Some((0, 0)), Some(cam), old(x + 1, y), old(x, y - 1), old(x, y + 1)];
+                        for m in near.into_iter().flatten() {
+                            if !from.contains(&m) {
+                                from.push(m);
+                            }
+                        }
+                        let f = job(fine).inter(&want, mx * MB, my * MB, &from, expect);
+                        left = Some(f.mv);
+                        f
+                    });
+                    (want, fine, found)
+                };
+                (0..mw).map(one).collect()
+            })
+            .collect();
+        for (my, row) in ready.into_iter().enumerate() {
+            for (mx, (want, fine, found)) in row.into_iter().enumerate() {
+                let c = job(fine).choose(&mut cur, &want, mx, my, &s, found);
                 let (x, y) = (mx * MB, my * MB);
                 cur.0[0].put(x, y, 16, &c.patch.y);
                 (0..2).for_each(|k| cur.0[k + 1].put(x / 2, y / 2, 8, &c.patch.c[k]));
