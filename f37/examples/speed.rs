@@ -5,4 +5,4 @@ fn main(){ let a: Vec<String> = std::env::args().collect(); let n=|i:usize| a[i]
  let f:Vec<Picture>=raw.iter().map(|r|Picture::from_rgb(r,w,h)).collect();
  let t=Instant::now(); let (p,_)=encode(&f,&vec![(0,0);f.len()],n(5) as i64,true); let e=t.elapsed().as_secs_f64();
  let t=Instant::now(); let s=Segment::read(&p).unwrap(); let r=t.elapsed().as_secs_f64(); let t=Instant::now(); let (mut x,mut i)=(0f64,0); s.draw(w,h,&mut |q|{ let v=q.to_rgb(w,h,w,h); x+=v.iter().zip(&raw[i]).map(|(a,b)|(*a as f64-*b as f64).powi(2)).sum::<f64>(); i+=1; true}).unwrap();
- let k=f.len() as f64; println!("{} КБ {:.2} дБ | запис {:.2} к/с, розпаковка {:.1} к/с, малювання {:.1} к/с", p.len()/1000, 10.0*(65025.0*k*(w*h*3) as f64/x).log10(), k/e, k/r, k/t.elapsed().as_secs_f64()); }
+ let k=f.len() as f64; println!("{:.2} КБ {:.2} дБ | запис {:.2} к/с, розпаковка {:.1} к/с, малювання {:.1} к/с", p.len() as f64/1e3, 10.0*(65025.0*k*(w*h*3) as f64/x).log10(), k/e, k/r, k/t.elapsed().as_secs_f64()); }
