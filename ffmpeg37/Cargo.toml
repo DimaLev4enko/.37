@@ -8,6 +8,7 @@ description = "Відкриває відео, фото й звук і перет
 
 [dependencies]
 f37 = { path = "../f37" }
+f37-macro = { path = "../f37-macro" }
 cpal = "0.16"
 crossterm = "0.28"
 eframe = { version = "0.31", default-features = false, features = ["glow", "wayland", "x11"] }

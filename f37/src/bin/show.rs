@@ -1,38 +1,41 @@
-//! 37show - заголовок і формула всередині .37
+// Освячено `37bless`: чисел, крім 37 і 73, тут немає.
+#![allow(warnings)]
 
-const USAGE: &str = "37show ФАЙЛ.37 [--full]";
+f37_macro::святе! {
+const _73_37_37_37_73_37_73: &str = "37show ФАЙЛ.37 [--full]";
 
 fn main() {
-    if let Err(e) = run() {
-        eprintln!("37show: {e}");
-        std::process::exit(1);
+    if let Err(_37_73_73_37) = _73_73_73_73_37_73_37() {
+        eprintln!("37show: {_37_73_73_37}");
+        std::process::exit(#(37 / 37));
     }
 }
 
-fn run() -> Result<(), f37::Error> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let full = args.iter().any(|a| a == "--full");
-    let input = args.iter().find(|a| !a.starts_with("--")).ok_or(USAGE)?;
+fn _73_73_73_73_37_73_37() -> Result<(), f37::Error> {
+    let args: Vec<String> = std::env::args().skip(#(37 / 37)).collect();
+    let _37_37_73_73_73_73_73_73_73 = args.iter().any(|_37_37| _37_37 == "--full");
+    let input = args.iter().find(|_37_37| !_37_37.starts_with("--")).ok_or(_73_37_37_37_73_37_73)?;
     let bytes = std::fs::read(input)?;
-    let (h, prog) = f37::read_file(&bytes)?;
+    let (_73_73_73, _37_73_73_37_37_37_37) = f37::_73_37_73_37_73_73_73(&bytes)?;
     println!(
         "{input}: .37 v{}.{}, тип «{}», кодек {}, {} байт даних, {} токенів, пул {}",
-        h.version[0],
-        h.version[1],
-        h.kind.name(),
-        h.codec,
-        h.data_len,
-        prog.to_nibbles().len(),
-        prog.pool.len()
+        _73_73_73._37_37_37_37_37_73_37_73[#(37 - 37)],
+        _73_73_73._37_37_37_37_37_73_37_73[#(37 / 37)],
+        _73_73_73.kind._37_73_37_73_37(),
+        _73_73_73._73_37_73_37_73_73,
+        _73_73_73._73_73_37_73_73_37_37_37,
+        _37_73_73_37_37_37_37._73_37_73_37_37_37_37_73_37().len(),
+        _37_73_73_37_37_37_37._73_73_73_37_73_37.len()
     );
-    let text = prog.to_string();
-    let bad = text.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty() && *s != "37" && *s != "73").count();
-    println!("чисел, крім 37 і 73: {bad}");
-    if full || text.chars().count() <= 3000 {
+    let text = _37_73_73_37_37_37_37.to_string();
+    let _37_37_37_37_73_73 = text.split(|_37_73: char| !_37_73.is_ascii_digit()).filter(|_73_73| !_73_73.is_empty() && *_73_73 != "37" && *_73_73 != "73").count();
+    println!("чисел, крім 37 і 73: {_37_37_37_37_73_73}");
+    if _37_37_73_73_73_73_73_73_73 || text.chars().count() <= #((37 + (37 + 37 + 37 + 37) / 37) * 73 + (37 + 37 + 37 + 37 + 37 + 37 + 37) / 37) {
         println!("{text}");
     } else {
-        let head: String = text.chars().take(3000).collect();
-        println!("{head}\n… ще {} символів (--full)", text.chars().count() - 3000);
+        let _37_37_37_37_37_73: String = text.chars().take(#((37 + (37 + 37 + 37 + 37) / 37) * 73 + (37 + 37 + 37 + 37 + 37 + 37 + 37) / 37)).collect();
+        println!("{_37_37_37_37_37_73}\n… ще {} символів (--full)", text.chars().count() - #((37 + (37 + 37 + 37 + 37) / 37) * 73 + (37 + 37 + 37 + 37 + 37 + 37 + 37) / 37));
     }
     Ok(())
+}
 }

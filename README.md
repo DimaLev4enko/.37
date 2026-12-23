@@ -85,6 +85,24 @@ format.
 - **Encoding 1080p** runs at about 8 frames per second on a Ryzen 5 2600X.
 - **No stability promise.** Files made today may not open in a later version.
 
+## The source code obeys the law too
+
+Every number in the Rust code of this repository is 37, 73 or a formula made of them, and every name of ours that could
+be renamed is a word of 37 and 73:
+
+```rust
+_73_73_73_37_37::_37_73_73_73_37_37 => 73,
+let x = y.#(37 / 37);           // y.1
+```
+
+Nobody writes this by hand. `37bless` (in `bless/`) generates it from ordinary code, and the `святе!` ("holy") macro
+computes the formulas at compile time, so nothing is lost: in our comparison the blessed programs wrote the same files
+as the ordinary ones, byte for byte. What stays sinful: names that belong to Rust and to libraries (`u8`, `f32`,
+`log10`), version numbers in `Cargo.toml` and other non-Rust files.
+
+The last version written for human eyes is commit
+[`8df7927`](https://github.com/DimaLev4enko/format37/tree/8df7927). Read that one if you want to understand the codec.
+
 ## Find your way around
 
 [`AGENTS.md`](AGENTS.md) is a map of the code for people and for language models. [`docs/DECISIONS.md`](docs/DECISIONS.md)

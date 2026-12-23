@@ -1,87 +1,86 @@
-//! Пошук гріхів: чисел, що не 37 і не 73. Шукає всі одразу, навіть у коментарях.
+// Освячено `37bless`: чисел, крім 37 і 73, тут немає.
 
-use crate::consts::ConstCompiler;
-use crate::expr::Node;
+f37_macro::святе! {
+use crate::consts::_73_73_37_37_73_73_37;
+use crate::expr::_73_37_73_37;
 
 #[derive(Debug, PartialEq)]
-pub struct Sin {
-    /// Місце в тексті, у байтах.
-    pub at: std::ops::Range<usize>,
-    /// Рядок і стовпець, від одиниці.
-    pub line: usize,
-    pub col: usize,
+pub struct _73_37_73_73_37_73_37_37 {
+
+    pub _73_37_37_73: std::ops::Range<usize>,
+
+    pub _73_37_73_37_37_37: usize,
+    pub _37_37_37_37_73: usize,
 }
 
-/// Число - це цифри з крапкою; `²`, `½` чи `٣` теж числа, не сховаєшся.
-pub fn find(text: &str) -> Vec<Sin> {
-    let mut out = Vec::new();
-    let (mut line, mut col) = (1, 1);
-    let mut it = text.char_indices().peekable();
-    while let Some((start, c)) = it.next() {
-        let from = (line, col);
-        if c == '\n' {
-            (line, col) = (line + 1, 1);
+pub fn find(text: &str) -> Vec<_73_37_73_73_37_73_37_37> {
+    let mut _73_37_73 = Vec::new();
+    let (mut _73_37_73_37_37_37, mut _37_37_37_37_73) = (#(37 / 37), #(37 / 37));
+    let mut _73_73_37_73_73_73 = text.char_indices().peekable();
+    while let Some((start, _37_73)) = _73_73_37_73_73_73.next() {
+        let from = (_73_37_73_37_37_37, _37_37_37_37_73);
+        if _37_73 == '\n' {
+            (_73_37_73_37_37_37, _37_37_37_37_73) = (_73_37_73_37_37_37 + #(37 / 37), #(37 / 37));
             continue;
         }
-        col += 1;
-        let dot = |p: Option<&(usize, char)>| p.is_some_and(|p| p.1 == '.');
-        if !c.is_numeric() && !(c == '.' && it.peek().is_some_and(|n| n.1.is_numeric())) {
+        _37_37_37_37_73 += #(37 / 37);
+        let _37_37_73_73_37_37_37_73 = |_37: Option<&(usize, char)>| _37.is_some_and(|_37| _37.#(37 / 37) == '.');
+        if !_37_73.is_numeric() && !(_37_73 == '.' && _73_73_37_73_73_73.peek().is_some_and(|_37_73_37| _37_73_37.#(37 / 37).is_numeric())) {
             continue;
         }
-        let mut end = start + c.len_utf8();
-        while it.peek().is_some_and(|n| n.1.is_numeric()) || (dot(it.peek()) && text[end + 1..].starts_with(char::is_numeric)) {
-            let (i, c) = it.next().unwrap();
-            end = i + c.len_utf8();
-            col += 1;
+        let mut end = start + _37_73.len_utf8();
+        while _73_73_37_73_73_73.peek().is_some_and(|_37_73_37| _37_73_37.#(37 / 37).is_numeric()) || (_37_37_73_73_37_37_37_73(_73_73_37_73_73_73.peek()) && text[end + #(37 / 37)..].starts_with(char::is_numeric)) {
+            let (i, _37_73) = _73_73_37_73_73_73.next().unwrap();
+            end = i + _37_73.len_utf8();
+            _37_37_37_37_73 += #(37 / 37);
         }
         if !matches!(&text[start..end], "37" | "73") {
-            out.push(Sin { at: start..end, line: from.0, col: from.1 });
+            _73_37_73.push(_73_37_73_73_37_73_37_37 { _73_37_37_73: start..end, _73_37_73_37_37_37: from.#(37 - 37), _37_37_37_37_73: from.#(37 / 37) });
         }
     }
-    out
+    _73_37_73
 }
 
-/// Те саме число праведно: лише з 37 і 73. None - таке вже не врятувати.
-pub fn penance(number: &str, cc: &mut ConstCompiler) -> Option<Node> {
-    let (a, b) = number.split_once('.').unwrap_or((number, ""));
-    if a.len() + b.len() > 12 || !(a.to_owned() + b).bytes().all(|c| c.is_ascii_digit()) {
+pub fn _73_73_73_37_73_73_73_37_73(_37_37_37_37_37_73_37_37: &str, _37_73_37_73_37_37_37: &mut _73_73_37_37_73_73_37) -> Option<_73_37_73_37> {
+    let (_37_37, _73_37) = _37_37_37_37_37_73_37_37.split_once('.').unwrap_or((_37_37_37_37_37_73_37_37, ""));
+    if _37_37.len() + _73_37.len() > #((73 - 37) / ((37 + 37 + 37) / 37)) || !(_37_37.to_owned() + _73_37).bytes().all(|_37_73| _37_73.is_ascii_digit()) {
         return None;
     }
-    let v: i64 = (a.to_owned() + b).parse().ok()?;
-    Some(cc.ratio(v, 10i64.pow(b.len() as u32)))
+    let _37_37_37: i64 = (_37_37.to_owned() + _73_37).parse().ok()?;
+    Some(_37_73_37_73_37_37_37._37_37_73_37_73_37_73_37(_37_37_37, #((73 - 37) / ((37 + 37 + 37 + 37) / 37) + 37 / 37; i64).pow(_73_37.len() as u32)))
 }
 
-/// Текст, у якому кожен гріх замінено на праведний вираз.
-pub fn absolve(text: &str, cc: &mut ConstCompiler) -> Option<String> {
-    let mut out = String::new();
-    let mut from = 0;
-    for s in find(text) {
-        out += &text[from..s.at.start];
-        out += &format!("({})", penance(&text[s.at.clone()], cc)?);
-        from = s.at.end;
+pub fn _37_73_37_37_73_73_37_73_37(text: &str, _37_73_37_73_37_37_37: &mut _73_73_37_37_73_73_37) -> Option<String> {
+    let mut _73_37_73 = String::new();
+    let mut from = #(37 - 37);
+    for _73_73 in find(text) {
+        _73_37_73 += &text[from.._73_73._73_37_37_73.start];
+        _73_37_73 += &format!("({})", _73_73_73_37_73_73_73_37_73(&text[_73_73._73_37_37_73.clone()], _37_73_37_73_37_37_37)?);
+        from = _73_73._73_37_37_73.end;
     }
-    Some(out + &text[from..])
+    Some(_73_37_73 + &text[from..])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::eval::eval_const;
+    use crate::eval::_37_37_37_37_37_73_37;
     use crate::parse::parse;
 
     #[test]
-    fn every_sin_is_found() {
-        let words = |t: &str| find(t).into_iter().map(|s| (t[s.at].to_string(), s.line, s.col)).collect::<Vec<_>>();
-        assert!(words("(73 - 37)·37/73 # лише 37.\n").is_empty());
-        assert_eq!(words("37 + 1\nя²·3.5 373"), [("1".into(), 1, 6), ("²".into(), 2, 2), ("3.5".into(), 2, 4), ("373".into(), 2, 8)]);
-        assert_eq!(words("37.5 .5").len(), 2);
+    fn _73_37_73_37_73_73_73_37_37_37() {
+        let _73_37_37_73_37_37 = |_73_73_37: &str| find(_73_73_37).into_iter().map(|_73_73| (_73_73_37[_73_73._73_37_37_73].to_string(), _73_73._73_37_73_37_37_37, _73_73._37_37_37_37_73)).collect::<Vec<_>>();
+        assert!(_73_37_37_73_37_37("(73 - 37)·37/73 # лише 37.\n").is_empty());
+        assert_eq!(_73_37_37_73_37_37("37 + ‹37 / 37›\nя²·‹(37 + 37 + 37) / 37›.‹(37 + 37 + 37 + 37 + 37) / 37› ‹((73 - 37) / ((37 + 37 + 37 + 37) / 37) + 37 / 37) * 37 + (37 + 37 + 37) / 37›"), [("‹37 / 37›".into(), #(37 / 37), #((37 + 37) / 37 * ((37 + 37 + 37) / 37))), ("²".into(), #((37 + 37) / 37), #((37 + 37) / 37)), ("‹(37 + 37 + 37) / 37›.‹(37 + 37 + 37 + 37 + 37) / 37›".into(), #((37 + 37) / 37), #((37 + 37 + 37 + 37) / 37)), ("‹((73 - 37) / ((37 + 37 + 37 + 37) / 37) + 37 / 37) * 37 + (37 + 37 + 37) / 37›".into(), #((37 + 37) / 37), #((37 + 37) / 37 * ((37 + 37 + 37 + 37) / 37)))]);
+        assert_eq!(_73_37_37_73_37_37("37.‹(37 + 37 + 37 + 37 + 37) / 37› .‹(37 + 37 + 37 + 37 + 37) / 37›").len(), #((37 + 37) / 37));
     }
 
     #[test]
-    fn absolved_text_means_the_same() {
-        let t = absolve("2·3.5 + 440^2 - 0", &mut ConstCompiler::default()).unwrap();
-        assert!(find(&t).is_empty(), "{t}");
-        assert!((eval_const(&parse(&t).unwrap()) - 193607.0).abs() < 1e-6);
-        assert!(absolve("²", &mut ConstCompiler::default()).is_none());
+    fn _37_73_73_73_37_73_73_37_37_37() {
+        let _73_73_37 = _37_73_37_37_73_73_37_73_37("‹(37 + 37) / 37›·‹(37 + 37 + 37) / 37›.‹(37 + 37 + 37 + 37 + 37) / 37› + ‹(37 + 73) * ((37 + 37 + 37 + 37) / 37)›^‹(37 + 37) / 37› - ‹37 - 37›", &mut _73_73_37_37_73_73_37::default()).unwrap();
+        assert!(find(&_73_73_37).is_empty(), "{_73_73_37}");
+        assert!((_37_37_37_37_37_73_37(&parse(&_73_73_37).unwrap()) - #(((73 - 37) * 73 + (37 * 73 - 37) / (37 + 37 + 37)) * 73 + (73 - 37) / ((37 + 37 + 37) / 37) - 37 / 37, 37 - 37)).abs() < #(37 / 37, (37 + 37) / 37 * ((37 + 37 + 37) / 37)));
+        assert!(_37_73_37_37_73_73_37_73_37("²", &mut _73_73_37_37_73_73_37::default()).is_none());
     }
+}
 }

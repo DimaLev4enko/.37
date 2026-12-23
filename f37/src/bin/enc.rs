@@ -1,17 +1,19 @@
-//! 37enc - звук, фото або формула -> .37
+// Освячено `37bless`: чисел, крім 37 і 73, тут немає.
+#![allow(warnings)]
 
-use f37::audio::track::{self, Track};
-use f37::audio::{AudioConsts, analysis};
-use f37::consts::ConstCompiler;
-use f37::expr::{Node, Op, Program};
-use f37::header::{CODEC_FORMULA_WAVE, CODEC_IMAGE_COS, Kind};
-use f37::image::Image;
+f37_macro::святе! {
+use f37::audio::track::{self, _73_37_37_37_37_37};
+use f37::audio::{_37_37_73_73_37_37_73, analysis};
+use f37::consts::_73_73_37_37_73_73_37;
+use f37::expr::{_73_37_73_37, _37_37_73_37, _37_37_37_73_73_73};
+use f37::header::{_73_37_73_73_73_73_73_73, _73_37_37_73_73_73_73_37, _73_73_73_37_37};
+use f37::image::_37_73_73_73_37_37;
 use std::path::PathBuf;
 
-const USAGE: &str = "\
+const _73_37_37_37_73_37_73: &str = "\
 37enc ЗВУК ВИХІД.37 [--peaks N] [--no-noise] [--max-seconds N]
     будь-який звук (WAV напряму, решта через ffmpeg) -> синуси + шум
-37enc ФОТО ВИХІД.37 [-q ЯКІСТЬ]      (jpg, png, webp; якість 1..100, звичайно 75)
+37enc ФОТО ВИХІД.37 [-q ЯКІСТЬ]      (jpg, png, webp; якість ‹37 / 37›..‹(37 + 37) / 37 * 37 + 37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37›, звичайно ‹37 + 37 + 37 / 37›)
     фото -> хвилі через усю картинку: світло, синява, червоність
 37enc text \"СЛОВО\" ВИХІД.37
     звук, у спектрограмі якого написане слово (кожен піксель букви - синус)
@@ -19,94 +21,95 @@ const USAGE: &str = "\
     y(t) з 37, 73, t, + - · / ^ √ ! sin cos arccos arctan exp ln floor mod, π";
 
 fn main() {
-    if let Err(e) = run() {
-        eprintln!("37enc: {e}");
-        std::process::exit(1);
+    if let Err(_37_73_73_37) = _73_73_73_73_37_73_37() {
+        eprintln!("37enc: {_37_73_73_37}");
+        std::process::exit(#(37 / 37));
     }
 }
 
-fn run() -> Result<(), f37::Error> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut pos = Vec::new();
-    let (mut peaks, mut noise, mut max_secs, mut secs, mut sr) = (60usize, true, None, 3i64, 48000i64);
-    let mut quality = 75.0;
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        let mut val = || it.next().ok_or(format!("{a}: немає значення")).and_then(|v| v.parse::<f64>().map_err(|_| format!("{a}: не число")));
-        match a.as_str() {
-            "--peaks" => peaks = val()? as usize,
-            "-q" | "--quality" => quality = val()?,
-            "--no-noise" => noise = false,
-            "--max-seconds" => max_secs = Some(val()?),
-            "--seconds" => secs = val()? as i64,
-            "--sr" => sr = val()? as i64,
+fn _73_73_73_73_37_73_37() -> Result<(), f37::Error> {
+    let args: Vec<String> = std::env::args().skip(#(37 / 37)).collect();
+    let mut _73_73_37_37_73 = Vec::new();
+    let (mut _37_73_37_73_73_73_37, mut _73_37_73_37_37_73, mut _73_73_73_37_37_73_73_37_73, mut _73_73_37_37_37_37, mut _37_73_73_73_37) = (#(73 - (37 - (37 * 73 - 37) / (37 + 37 + 37)); usize), true, None, #((37 + 37 + 37) / 37; i64), #((73 + 73 + 73) * ((37 + 37 + 37) / 37) * 73 + 37 + (37 + 37) / 37; i64));
+    let mut _37_73_37_73_37_73 = #(37 + 37 + 37 / 37, 37 - 37);
+    let mut _73_73_37_73_73_73 = args.iter();
+    while let Some(_37_37) = _73_73_37_73_73_73.next() {
+        let mut _73_73_73_37_73_73_73 = || _73_73_37_73_73_73.next().ok_or(format!("{_37_37}: немає значення")).and_then(|_37_37_37| _37_37_37.parse::<f64>().map_err(|_| format!("{_37_37}: не число")));
+        match _37_37.as_str() {
+            "--peaks" => _37_73_37_73_73_73_37 = _73_73_73_37_73_73_73()? as usize,
+            "-q" | "--quality" => _37_73_37_73_37_73 = _73_73_73_37_73_73_73()?,
+            "--no-noise" => _73_37_73_37_37_73 = false,
+            "--max-seconds" => _73_73_73_37_37_73_73_37_73 = Some(_73_73_73_37_73_73_73()?),
+            "--seconds" => _73_73_37_37_37_37 = _73_73_73_37_73_73_73()? as i64,
+            "--sr" => _37_73_73_73_37 = _73_73_73_37_73_73_73()? as i64,
             "-h" | "--help" => {
-                println!("{USAGE}");
+                println!("{_73_37_37_37_73_37_73}");
                 return Ok(());
             }
-            _ => pos.push(a.clone()),
+            _ => _73_73_37_37_73.push(_37_37.clone()),
         }
     }
 
-    if pos.first().map(String::as_str) == Some("text") {
-        let [_, word, out] = &pos[..] else { return Err(USAGE.into()) };
-        let font = ab_glyph::FontVec::try_from_vec(f37::fonts::load("DejaVuSans-Bold.ttf")?)?;
-        let consts = AudioConsts::default();
-        let audio = f37::audio::text::word_audio(word, &font, &consts);
-        std::fs::write(out, track::write_file(&[Track::new(word, "", &audio)])?)?;
-        eprintln!("слово -> {out}: {} синусів, {:.1} с", audio.partials.len(), (audio.frames() * audio.hop) as f64 / audio.sr as f64);
+    if _73_73_37_37_73.first().map(String::as_str) == Some("text") {
+        let [_, _73_73_73_37_37_73, _73_37_73] = &_73_73_37_37_73[..] else { return Err(_73_37_37_37_73_37_73.into()) };
+        let _73_37_37_37_37_73_37 = ab_glyph::FontVec::try_from_vec(f37::fonts::load("DejaVuSans-Bold.ttf")?)?;
+        let consts = _37_37_73_73_37_37_73::default();
+        let audio = f37::audio::text::_73_73_73_37_37_73_73_37_37_37(_73_73_73_37_37_73, &_73_37_37_37_37_73_37, &consts);
+        std::fs::write(_73_37_73, track::_37_37_37_73_73_73_73_37(&[_73_37_37_37_37_37::new(_73_73_73_37_37_73, "", &audio)])?)?;
+        eprintln!("слово -> {_73_37_73}: {} синусів, {:.‹37 / 37›} с", audio._37_37_73_37_37_37_73.len(), (audio._37_37_73_37_37() * audio._73_37_73_73_73_37) as f64 / audio._37_73_73_73_37 as f64);
         return Ok(());
     }
 
-    if pos.first().map(String::as_str) == Some("formula") {
-        let [_, src, out] = &pos[..] else { return Err(USAGE.into()) };
-        let y = f37::parse::parse(src)?;
-        let mut cc = ConstCompiler::default();
-        let root = Node::op(Op::Wave, vec![cc.int(sr), cc.int(secs), y]);
-        let prog = Program { pool: vec![], root };
-        std::fs::write(out, f37::write_file(Kind::Formula, CODEC_FORMULA_WAVE, &prog))?;
-        eprintln!("формула -> {out}");
+    if _73_73_37_37_73.first().map(String::as_str) == Some("formula") {
+        let [_, _37_37_37_73_73, _73_37_73] = &_73_73_37_37_73[..] else { return Err(_73_37_37_37_73_37_73.into()) };
+        let y = f37::parse::parse(_37_37_37_73_73)?;
+        let mut _37_73_37_73_37_37_37 = _73_73_37_37_73_73_37::default();
+        let _37_73_73_37_37_37_73 = _73_37_73_37::_73_73_73_73(_37_37_73_37::_37_37_37_73_37_73_73_37, vec![_37_73_37_73_37_37_37._73_37_73_37_73(_37_73_73_73_37), _37_73_37_73_37_37_37._73_37_73_37_73(_73_73_37_37_37_37), y]);
+        let _37_73_73_37_37_37_37 = _37_37_37_73_73_73 { _73_73_73_37_73_37: vec![], _37_73_73_37_37_37_73 };
+        std::fs::write(_73_37_73, f37::_37_37_37_73_73_73_73_37(_73_73_73_37_37::_73_73_73_73_73_37_73_37, _73_37_73_73_73_73_73_73, &_37_73_73_37_37_37_37))?;
+        eprintln!("формула -> {_73_37_73}");
         return Ok(());
     }
 
-    let [input, out] = &pos[..] else { return Err(USAGE.into()) };
-    let t0 = std::time::Instant::now();
-    if f37::io::is_image(input.as_ref()) {
-        if !(1.0..=100.0).contains(&quality) {
-            return Err("якість - від 1 до 100".into());
+    let [input, _73_37_73] = &_73_73_37_37_73[..] else { return Err(_73_37_37_37_73_37_73.into()) };
+    let _37_37_37_73_37_73_73 = std::time::Instant::now();
+    if f37::io::_73_73_37_37_73_37_73_73_37(input.as_ref()) {
+        if !(#(37 / 37, 37 - 37)..=#((37 + 37) / 37 * 37 + 37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37, 37 - 37)).contains(&_37_73_37_73_37_73) {
+            return Err("якість - від ‹37 / 37› до ‹(37 + 37) / 37 * 37 + 37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37›".into());
         }
-        let (rgb, w, h) = f37::io::read_image(input.as_ref())?;
-        let im = Image::analyze(&rgb, w, h, quality);
-        let bytes = f37::write_file(Kind::Image, CODEC_IMAGE_COS, &im.to_program());
-        std::fs::write(out, &bytes)?;
-        let [y, b, r] = im.waves();
+        let (_37_73_37_37_73_37, _73_37_37, _73_73_73) = f37::io::_37_73_73_73_73_73_73_37_73(input.as_ref())?;
+        let _73_37_37_37_37_73 = _37_73_73_73_37_37::_37_37_73_37_37_37_37_73(&_37_73_37_37_73_37, _73_37_37, _73_73_73, _37_73_37_73_37_73);
+        let bytes = f37::_37_37_37_73_73_73_73_37(_73_73_73_37_37::_37_73_73_73_37_37, _73_37_37_73_73_73_73_37, &_73_37_37_37_37_73._37_37_37_73_73_73_73_73_37());
+        std::fs::write(_73_37_73, &bytes)?;
+        let [y, _73_37, _37_37_37_37] = _73_37_37_37_37_73._73_37_37_37_37_37_37();
         eprintln!(
-            "{input} -> {out}: {w}×{h}, якість {quality}, хвиль {} (світло {y}, синява {b}, червоність {r}), {:.0} КБ, {:.1} дБ, {:.1} с роботи",
-            y + b + r,
-            bytes.len() as f64 / 1000.0,
-            f37::image::psnr(&rgb, &im.render(w, h)),
-            t0.elapsed().as_secs_f64()
+            "{input} -> {_73_37_73}: {_73_37_37}×{_73_73_73}, якість {_37_73_37_73_37_73}, хвиль {} (світло {y}, синява {_73_37}, червоність {_37_37_37_37}), {:.‹37 - 37›} КБ, {:.‹37 / 37›} дБ, {:.‹37 / 37›} с роботи",
+            y + _73_37 + _37_37_37_37,
+            bytes.len() as f64 / #((37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37 + 37 / 37) * 37 + 37 / 37, 37 - 37),
+            f37::image::_37_73_73_73_37_73_37_37_37(&_37_73_37_37_73_37, &_73_37_37_37_37_73._73_37_73_73_37_73_37(_73_37_37, _73_73_73)),
+            _37_37_37_73_37_73_73.elapsed().as_secs_f64()
         );
         return Ok(());
     }
-    let (mut x, ch, sr) = f37::io::read_audio(&PathBuf::from(input))?;
-    if let Some(m) = max_secs {
-        x.truncate((m * sr as f64) as usize * ch);
+    let (mut x, _73_73_73_73_73_37_37, _37_73_73_73_37) = f37::io::_37_37_73_73_73_73_37_37_37_37(&PathBuf::from(input))?;
+    if let Some(_37_73_73) = _73_73_73_37_37_73_73_37_73 {
+        x.truncate((_37_73_73 * _37_73_73_73_37 as f64) as usize * _73_73_73_73_73_37_37);
     }
-    let consts = AudioConsts::default();
-    let opts = analysis::Opts { max_peaks: peaks, noise, ..Default::default() };
-    let audio = analysis::analyze(&x, ch, sr, &opts, &consts);
-    let bytes = track::write_file(&[Track::new("", "", &audio)])?;
-    std::fs::write(out, &bytes)?;
-    let secs = (x.len() / ch) as f64 / sr as f64;
+    let consts = _37_37_73_73_37_37_73::default();
+    let _37_37_73_37_73_73_73 = analysis::_73_37_73_73_73_73_37 { _73_37_73_73_37_73_73_37_37: _37_73_37_73_73_73_37, _73_37_73_37_37_73, ..Default::default() };
+    let audio = analysis::_37_37_73_37_37_37_37_73(&x, _73_73_73_73_73_37_37, _37_73_73_73_37, &_37_37_73_37_73_73_73, &consts);
+    let bytes = track::_37_37_37_73_73_73_73_37(&[_73_37_37_37_37_37::new("", "", &audio)])?;
+    std::fs::write(_73_37_73, &bytes)?;
+    let _73_73_37_37_37_37 = (x.len() / _73_73_73_73_73_37_37) as f64 / _37_73_73_73_37 as f64;
     eprintln!(
-        "{input} -> {out}: {:.1} с, каналів {}, {} партіалів, {} байт ({:.1} кбіт/с), {:.1} с роботи",
-        secs,
+        "{input} -> {_73_37_73}: {:.‹37 / 37›} с, каналів {}, {} партіалів, {} байт ({:.‹37 / 37›} кбіт/с), {:.‹37 / 37›} с роботи",
+        _73_73_37_37_37_37,
         audio.channels,
-        audio.partials.len(),
+        audio._37_37_73_37_37_37_73.len(),
         bytes.len(),
-        bytes.len() as f64 * 8.0 / secs / 1000.0,
-        t0.elapsed().as_secs_f64()
+        bytes.len() as f64 * #((37 + 37) / 37 * ((37 + 37 + 37 + 37) / 37), 37 - 37) / _73_73_37_37_37_37 / #((37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37 + 37 / 37) * 37 + 37 / 37, 37 - 37),
+        _37_37_37_73_37_73_73.elapsed().as_secs_f64()
     );
     Ok(())
+}
 }

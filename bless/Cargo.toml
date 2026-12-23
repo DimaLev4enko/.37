@@ -1,0 +1,17 @@
+[package]
+name = "bless"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+description = "Освячувач: переписує код Rust так, щоб чисел, крім 37 і 73, у ньому не було"
+
+[[bin]]
+name = "37bless"
+path = "src/main.rs"
+
+[dependencies]
+f37-macro = { path = "../f37-macro" }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+serde_json = "1"
+syn = { version = "2", features = ["full", "visit"] }

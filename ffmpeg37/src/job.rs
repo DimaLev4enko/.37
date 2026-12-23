@@ -1,45 +1,47 @@
-//! Конвертація у фоні - спільна для вікна і термінала.
+// Освячено `37bless`: чисел, крім 37 і 73, тут немає.
 
-use crate::media::{self, Opts};
+f37_macro::святе! {
+use crate::media::{self, _73_37_73_73_73_73_37};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
-pub struct Job {
-    pub out: PathBuf,
-    share: Arc<AtomicU32>,
-    stop: Arc<AtomicBool>,
-    done: Arc<Mutex<Option<Result<String, String>>>>,
+pub struct _37_73_37_37_37_73_73 {
+    pub _73_37_73: PathBuf,
+    _37_37_37_73_73_37_37_37: Arc<AtomicU32>,
+    _37_37_37_73_73_37: Arc<AtomicBool>,
+    _37_37_73_73_73_37: Arc<Mutex<Option<Result<String, String>>>>,
 }
 
-impl Job {
-    /// `wake` викликається, коли є що перемалювати.
-    pub fn start(input: &Path, opts: Opts, wake: impl Fn() + Send + 'static) -> Job {
-        let job = Job {
-            out: media::default_out(input),
-            share: Default::default(),
-            stop: Default::default(),
-            done: Default::default(),
+impl _37_73_37_37_37_73_73 {
+
+    pub fn start(input: &Path, _37_37_73_37_73_73_73: _73_37_73_73_73_73_37, _37_73_37_73_37_37_37_73_37: impl Fn() + Send + 'static) -> _37_73_37_37_37_73_73 {
+        let job = _37_73_37_37_37_73_73 {
+            _73_37_73: media::_73_37_37_37_37_37_73_37_73(input),
+            _37_37_37_73_73_37_37_37: Default::default(),
+            _37_37_37_73_73_37: Default::default(),
+            _37_37_73_73_73_37: Default::default(),
         };
-        let (input, out) = (input.to_path_buf(), job.out.clone());
-        let (share, stop, done) = (job.share.clone(), job.stop.clone(), job.done.clone());
+        let (input, _73_37_73) = (input.to_path_buf(), job._73_37_73.clone());
+        let (_37_37_37_73_73_37_37_37, _37_37_37_73_73_37, _37_37_73_73_73_37) = (job._37_37_37_73_73_37_37_37.clone(), job._37_37_37_73_73_37.clone(), job._37_37_73_73_73_37.clone());
         std::thread::spawn(move || {
-            let r = media::convert(&input, &out, &opts, &stop, &mut |p| {
-                share.store((p * 1000.0) as u32, Relaxed);
-                wake();
+            let _37_37_37_37 = media::_73_73_37_37_73_37_73_37_37(&input, &_73_37_73, &_37_37_73_37_73_73_73, &_37_37_37_73_73_37, &mut |_37| {
+                _37_37_37_73_73_37_37_37.store((_37 * #((37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37 + 37 / 37) * 37 + 37 / 37, 37 - 37)) as u32, Relaxed);
+                _37_73_37_73_37_37_37_73_37();
             });
-            *done.lock().unwrap() = Some(r.map_err(|e| e.to_string()));
-            wake();
+            *_37_37_73_73_73_37.lock().unwrap() = Some(_37_37_37_37.map_err(|_37_73_73_37| _37_73_73_37.to_string()));
+            _37_73_37_73_37_37_37_73_37();
         });
         job
     }
-    pub fn share(&self) -> f32 {
-        self.share.load(Relaxed) as f32 / 1000.0
+    pub fn _37_37_37_73_73_37_37_37(&self) -> f32 {
+        self._37_37_37_73_73_37_37_37.load(Relaxed) as f32 / #((37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37 + 37 / 37) * 37 + 37 / 37, 37 - 37)
     }
-    pub fn stop(&self) {
-        self.stop.store(true, Relaxed);
+    pub fn _37_37_37_73_73_37(&self) {
+        self._37_37_37_73_73_37.store(true, Relaxed);
     }
-    pub fn result(&self) -> Option<Result<String, String>> {
-        self.done.lock().unwrap().clone()
+    pub fn _73_73_73_73_37_73_73_73_37(&self) -> Option<Result<String, String>> {
+        self._37_37_73_73_73_37.lock().unwrap().clone()
     }
+}
 }

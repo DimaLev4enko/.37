@@ -14,7 +14,7 @@
         # Лише код: правки документації не змушують збирати все наново.
         src = pkgs.lib.fileset.toSource {
           root = ./.;
-          fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./.cargo ./f37 ./f37-macro ./ffmpeg37 ];
+          fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./.cargo ./f37 ./f37-macro ./ffmpeg37 ./bless ];
         };
         cargoLock.lockFile = ./Cargo.lock;
         cargoBuildFlags = [ "-p" "ffmpeg37" "-p" "f37" ];

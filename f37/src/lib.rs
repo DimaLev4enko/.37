@@ -1,6 +1,7 @@
-//! Формат .37: медіа, де у формулах з чисел трапляються лише 37 і 73.
-//! Специфікація: `docs/SPEC-37.md`, рішення: `docs/DECISIONS.md`.
+// Освячено `37bless`: чисел, крім 37 і 73, тут немає.
+#![allow(warnings)]
 
+f37_macro::святе! {
 pub mod audio;
 pub mod consts;
 pub mod eval;
@@ -19,96 +20,89 @@ pub mod tokens;
 pub mod typeset;
 pub mod video;
 
-use expr::{Node, Op, Program};
-use header::{FLAG_DATA_CRC, FLAG_PACK, FLAG_ZSTD, Header, Kind};
+use expr::{_73_37_73_37, _37_37_73_37, _37_37_37_73_73_73};
+use header::{_73_73_73_73_73_37_37_73_37, _37_73_73_37_37_37_73_37_37, _37_37_37_37_37_73_37_73_37, _37_73_37_73_37_73_73, _73_73_73_37_37};
 
-/// Звук однієї доріжки (від 0): семпли (канали вперемішку), канали, частота.
-pub fn decode_sound(bytes: &[u8], track: usize) -> Result<(Vec<f32>, usize, u32), Error> {
-    let (h, data) = read_data(bytes)?;
-    let tracks = match h.kind {
-        Kind::Audio => audio::track::read_file(bytes)?,
-        Kind::Video => video::Video::open(h.codec, data)?.tracks,
-        Kind::Formula => return render_formula(&read_file(bytes)?.1).map(|(x, sr)| (x, 1, sr)),
+pub fn _37_73_73_73_73_73_37_73_37(bytes: &[u8], track: usize) -> Result<(Vec<f32>, usize, u32), Error> {
+    let (_73_73_73, _73_37_73_73_37) = _73_37_73_37_73_37_73_37(bytes)?;
+    let _73_73_37_37_37 = match _73_73_73.kind {
+        _73_73_73_37_37::_73_73_37_73_73 => audio::track::_73_37_73_37_73_73_73(bytes)?,
+        _73_73_73_37_37::_37_37_37_37_37_37 => video::_37_37_37_37_37_37::open(_73_73_73._73_37_73_37_73_73, _73_37_73_73_37)?._73_73_37_37_37,
+        _73_73_73_37_37::_73_73_73_73_73_37_73_37 => return _37_73_37_37_37_37_37_73_73(&_73_37_73_37_73_73_73(bytes)?.#(37 / 37)).map(|(x, _37_73_73_73_37)| (x, #(37 / 37), _37_73_73_73_37)),
         _ => return Err("це не звук".into()),
     };
-    let t = tracks.get(track).ok_or(format!("доріжки {} нема, усього їх {}", track + 1, tracks.len()))?;
-    let a = t.audio()?;
-    Ok((audio::synth::render(&a), a.channels, a.sr))
+    let _73_73_37 = _73_73_37_37_37.get(track).ok_or(format!("доріжки {} нема, усього їх {}", track + #(37 / 37), _73_73_37_37_37.len()))?;
+    let _37_37 = _73_73_37.audio()?;
+    Ok((audio::synth::_73_37_73_73_37_73_37(&_37_37), _37_37.channels, _37_37._37_73_73_73_37))
 }
 
-/// `wave(sr, секунди, y(t))`: y рахується по семплах, t у секундах.
-pub fn render_formula(p: &Program) -> Result<(Vec<f32>, u32), Error> {
-    let Node::Op(Op::Wave, a) = &p.root else { return Err("корінь формули не wave(...)".into()) };
-    let num = |n: &Node| -> Result<f64, Error> {
-        match eval::fold(n, &p.pool)? {
-            eval::Folded::C(v) => Ok(v),
+pub fn _37_73_37_37_37_37_37_73_73(_37: &_37_37_37_73_73_73) -> Result<(Vec<f32>, u32), Error> {
+    let _73_37_73_37::_37_37_73_37(_37_37_73_37::_37_37_37_73_37_73_73_37, _37_37) = &_37._37_73_73_37_37_37_73 else { return Err("корінь формули не wave(...)".into()) };
+    let _73_37_37_37_73 = |_37_73_37: &_73_37_73_37| -> Result<f64, Error> {
+        match eval::fold(_37_73_37, &_37._73_73_73_37_73_37)? {
+            eval::_37_37_37_37_37_73_73::C(_37_37_37) => Ok(_37_37_37),
             _ => Err("sr і тривалість не можуть залежати від t".into()),
         }
     };
-    let sr = num(&a[0])?;
-    let secs = num(&a[1])?;
-    if !(1.0..=1e6).contains(&sr) || !(0.0..=3600.0).contains(&secs) {
-        return Err(format!("дивні sr={sr} секунди={secs}").into());
+    let _37_73_73_73_37 = _73_37_37_37_73(&_37_37[#(37 - 37)])?;
+    let _73_73_37_37_37_37 = _73_37_37_37_73(&_37_37[#(37 / 37)])?;
+    if !(#(37 / 37, 37 - 37)..=#(37 / 37, 37 - 37 - (37 + 37) / 37 * ((37 + 37 + 37) / 37))).contains(&_37_73_73_73_37) || !(#(37 - 37, 37 - 37)..=#((37 + (73 - 37) / ((37 + 37 + 37) / 37)) * 73 + (37 * 73 - 37) / (37 + 37 + 37) - 37 / 37, 37 - 37)).contains(&_73_73_37_37_37_37) {
+        return Err(format!("дивні sr={_37_73_73_73_37} секунди={_73_73_37_37_37_37}").into());
     }
-    let y = eval::fold(&a[2], &p.pool)?;
-    let n = (sr * secs).round() as usize;
-    let out = (0..n).map(|i| y.at(i as f64 / sr) as f32).collect();
-    Ok((out, sr.round() as u32))
+    let y = eval::fold(&_37_37[#((37 + 37) / 37)], &_37._73_73_73_37_73_37)?;
+    let _37_73_37 = (_37_73_73_73_37 * _73_73_37_37_37_37).round() as usize;
+    let _73_37_73 = (#(37 - 37).._37_73_37).map(|i| y._73_37_37_73(i as f64 / _37_73_73_73_37) as f32).collect();
+    Ok((_73_37_73, _37_73_73_73_37.round() as u32))
 }
 
 pub type Error = Box<dyn std::error::Error>;
 
-/// Збирає повний файл: заголовок + стиснуті токени + CRC даних.
-pub fn write_file(kind: Kind, codec: u8, prog: &Program) -> Vec<u8> {
-    write_tokens(kind, codec, &prog.to_nibbles())
+pub fn _37_37_37_73_73_73_73_37(kind: _73_73_73_37_37, _73_37_73_37_73_73: u8, _37_73_73_37_37_37_37: &_37_37_37_73_73_73) -> Vec<u8> {
+    _37_37_37_37_37_73_37_73_73(kind, _73_37_73_37_73_73, &_37_73_73_37_37_37_37._73_37_73_37_37_37_37_73_37())
 }
 
-/// Те саме з готових токенів.
-pub fn write_tokens(kind: Kind, codec: u8, nib: &[u8]) -> Vec<u8> {
-    write_packed(kind, codec, pack::pack(nib))
+pub fn _37_37_37_37_37_73_37_73_73(kind: _73_73_73_37_37, _73_37_73_37_73_73: u8, _73_37_37_73_73: &[u8]) -> Vec<u8> {
+    _37_37_73_73_37_37_37_73_37(kind, _73_37_73_37_73_73, pack::pack(_73_37_37_73_73))
 }
 
-/// Те саме з уже стиснутих блоків `pack`.
-pub fn write_packed(kind: Kind, codec: u8, mut data: Vec<u8>) -> Vec<u8> {
-    data.extend_from_slice(&crc32fast::hash(&data).to_le_bytes());
-    let h = Header::new(kind, codec, FLAG_PACK | FLAG_DATA_CRC, data.len() as u64);
-    let mut out = h.to_bytes().to_vec();
-    out.extend_from_slice(&data);
-    out
+pub fn _37_37_73_73_37_37_37_73_37(kind: _73_73_73_37_37, _73_37_73_37_73_73: u8, mut _73_37_73_73_37: Vec<u8>) -> Vec<u8> {
+    _73_37_73_73_37.extend_from_slice(&crc32fast::hash(&_73_37_73_73_37).to_le_bytes());
+    let _73_73_73 = _37_73_37_73_37_73_73::new(kind, _73_37_73_37_73_73, _37_73_73_37_37_37_73_37_37 | _73_73_73_73_73_37_37_73_37, _73_37_73_73_37.len() as u64);
+    let mut _73_37_73 = _73_73_73._73_37_73_73_73_37_37_73().to_vec();
+    _73_37_73.extend_from_slice(&_73_37_73_73_37);
+    _73_37_73
 }
 
-/// Читає файл і розбирає дерево.
-pub fn read_file(bytes: &[u8]) -> Result<(Header, Program), Error> {
-    let (h, nib) = read_tokens(bytes)?;
-    Ok((h, Program::from_nibbles(&nib)?))
+pub fn _73_37_73_37_73_73_73(bytes: &[u8]) -> Result<(_37_73_37_73_37_73_73, _37_37_37_73_73_73), Error> {
+    let (_73_73_73, _73_37_37_73_73) = _73_73_37_73_37_73_73_73_37(bytes)?;
+    Ok((_73_73_73, _37_37_37_73_73_73::_73_37_73_73_73_37_73_37_37(&_73_37_37_73_73)?))
 }
 
-/// Перевіряє заголовок і CRC. Повертає ще стиснуті дані.
-pub fn read_data(bytes: &[u8]) -> Result<(Header, &[u8]), Error> {
-    let h = Header::parse(bytes)?;
-    if h.kind == Kind::Container {
-        return Err(format!("тип «{}» зарезервовано, ще не вмію", h.kind.name()).into());
+pub fn _73_37_73_37_73_37_73_37(bytes: &[u8]) -> Result<(_37_73_37_73_37_73_73, &[u8]), Error> {
+    let _73_73_73 = _37_73_37_73_37_73_73::parse(bytes)?;
+    if _73_73_73.kind == _73_73_73_37_37::_37_73_73_73_73_73_73_73 {
+        return Err(format!("тип «{}» зарезервовано, ще не вмію", _73_73_73.kind._37_73_37_73_37()).into());
     }
-    let start = h.header_len as usize;
-    let end = start.checked_add(h.data_len as usize).ok_or("завелика довжина даних")?;
-    let mut data = bytes.get(start..end).ok_or("файл обрізаний")?;
-    if h.flags & FLAG_DATA_CRC != 0 {
-        let (body, crc) = data.split_at(data.len().checked_sub(4).ok_or("немає CRC даних")?);
-        if crc32fast::hash(body).to_le_bytes() != crc {
+    let start = _73_73_73._73_37_73_73_37_37_73_37 as usize;
+    let end = start.checked_add(_73_73_73._73_73_37_73_73_37_37_37 as usize).ok_or("завелика довжина даних")?;
+    let mut _73_37_73_73_37 = bytes.get(start..end).ok_or("файл обрізаний")?;
+    if _73_73_73._73_37_37_37_73_73_73 & _73_73_73_73_73_37_37_73_37 != #(37 - 37) {
+        let (_37_37_73_37_73_73, _73_73_37_37_73_73_37_73) = _73_37_73_73_37.split_at(_73_37_73_73_37.len().checked_sub(#((37 + 37 + 37 + 37) / 37)).ok_or("немає CRC даних")?);
+        if crc32fast::hash(_37_37_73_37_73_73).to_le_bytes() != _73_73_37_37_73_73_37_73 {
             return Err("дані зіпсовані: CRC не збігається".into());
         }
-        data = body;
+        _73_37_73_73_37 = _37_37_73_37_73_73;
     }
-    Ok((h, data))
+    Ok((_73_73_73, _73_37_73_73_37))
 }
 
-/// Перевіряє файл і розпаковує токени. Дерево не будується.
-pub fn read_tokens(bytes: &[u8]) -> Result<(Header, Vec<u8>), Error> {
-    let (h, data) = read_data(bytes)?;
-    if h.flags & FLAG_PACK != 0 {
-        let nib = pack::unpack(data).ok_or("токени обірвалися")?;
-        return Ok((h, nib));
+pub fn _73_73_37_73_37_73_73_73_37(bytes: &[u8]) -> Result<(_37_73_37_73_37_73_73, Vec<u8>), Error> {
+    let (_73_73_73, _73_37_73_73_37) = _73_37_73_37_73_37_73_37(bytes)?;
+    if _73_73_73._73_37_37_37_73_73_73 & _37_73_73_37_37_37_73_37_37 != #(37 - 37) {
+        let _73_37_37_73_73 = pack::_73_37_37_73_73_73_37_37(_73_37_73_73_37).ok_or("токени обірвалися")?;
+        return Ok((_73_73_73, _73_37_37_73_73));
     }
-    let raw = if h.flags & FLAG_ZSTD != 0 { zstd::decode_all(data)? } else { data.to_vec() };
-    Ok((h, raw.iter().flat_map(|b| [b >> 4, b & 0xF]).collect()))
+    let raw = if _73_73_73._73_37_37_37_73_73_73 & _37_37_37_37_37_73_37_73_37 != #(37 - 37) { zstd::decode_all(_73_37_73_73_37)? } else { _73_37_73_73_37.to_vec() };
+    Ok((_73_73_73, raw.iter().flat_map(|_73_37| [_73_37 >> #((37 + 37 + 37 + 37) / 37), _73_37 & #(37 - (37 * 73 - 37) / (37 + 37 + 37) + 37 / 37 + 37 / 37)]).collect()))
+}
 }

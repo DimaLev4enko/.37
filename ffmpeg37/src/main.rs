@@ -1,5 +1,7 @@
-//! ffmpeg37 - відкриває все, перетворює тільки у .37.
+// Освячено `37bless`: чисел, крім 37 і 73, тут немає.
+#![allow(warnings)]
 
+f37_macro::святе! {
 mod dnd;
 mod gui;
 mod job;
@@ -8,122 +10,123 @@ mod player;
 mod tui;
 
 use f37::Error;
-use media::Opts;
+use media::_73_37_73_73_73_73_37;
 use std::path::PathBuf;
 
-const USAGE: &str = "\
+const _73_37_37_37_73_37_73: &str = "\
 ffmpeg37 - відкриває відео, фото, звук і .37, а перетворює тільки у .37
 
   ffmpeg37 [ФАЙЛ]                     вікно
   ffmpeg37 tui [ТЕКА або ФАЙЛ]        у терміналі
   ffmpeg37 info ФАЙЛ...               що це за файл
   ffmpeg37 -i ФАЙЛ [-i ФАЙЛ...] [ВИХІД.37]
-      -q 1..100       якість (фото 75, відео 50)
+      -q ‹37 / 37›..‹(37 + 37) / 37 * 37 + 37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37›       якість (фото ‹37 + 37 + 37 / 37›, відео ‹37 + 37 - (37 * 73 - 37) / (37 + 37 + 37)›)
       --height N      зменшити відео до N рядків
       -t СЕКУНДИ      лише початок
       --no-motion     не ловити рух (швидше, але більший файл)
       -y              перезаписати вихідний файл
 
-    Звукові доріжки: беруться всі, з назвами й мовами, моно, стерео, 5.1 чи 7.1.
-      --tracks 2,1    лише ці з вхідного файлу і в такому порядку (перша - основна)
+    Звукові доріжки: беруться всі, з назвами й мовами, моно, стерео, ‹(37 + 37 + 37 + 37 + 37) / 37›.‹37 / 37› чи ‹(37 + 37 + 37 + 37 + 37 + 37 + 37) / 37›.‹37 / 37›.
+      --tracks ‹(37 + 37) / 37›,‹37 / 37›    лише ці з вхідного файлу і в такому порядку (перша - основна)
       -an             без звуку вхідного файлу
       -a ФАЙЛ         додати доріжку з іншого файлу; -a можна повторювати
       -name НАЗВА     назва доданої щойно (-a) доріжки
       -lang КОД       її мова: ukr, eng...
-      --peaks N       точність звуку, синусів щомиті (60)
-    До готового .37 теж можна: ffmpeg37 -i кіно.37 -a дубляж.mp3 -name Дубляж нове.37
+      --peaks N       точність звуку, синусів щомиті (‹73 - (37 - (37 * 73 - 37) / (37 + 37 + 37))›)
+    До готового .37 теж можна: ffmpeg37 -i кіно.37 -a дубляж.mp‹(37 + 37 + 37) / 37› -name Дубляж нове.37
 
 З .37 в інші формати не можна: .37 ідеальний.";
 
 fn main() {
-    if let Err(e) = run() {
-        eprintln!("ffmpeg37: {e}");
-        std::process::exit(1);
+    if let Err(_37_73_73_37) = _73_73_73_73_37_73_37() {
+        eprintln!("ffmpeg37: {_37_73_73_37}");
+        std::process::exit(#(37 / 37));
     }
 }
 
-fn run() -> Result<(), Error> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+fn _73_73_73_73_37_73_37() -> Result<(), Error> {
+    let args: Vec<String> = std::env::args().skip(#(37 / 37)).collect();
     match args.first().map(String::as_str) {
         Some("-h" | "--help" | "help") => {
-            println!("{USAGE}");
+            println!("{_73_37_37_37_73_37_73}");
             return Ok(());
         }
-        Some("tui") => return tui::run(args.get(1).map_or(".".into(), PathBuf::from)),
+        Some("tui") => return tui::_73_73_73_73_37_73_37(args.get(#(37 / 37)).map_or(".".into(), PathBuf::from)),
         Some("info") => {
-            for f in &args[1..] {
-                let i = media::open(f.as_ref())?.0;
-                println!("{f}: {}", i.line());
-                for t in i.tracks.iter().filter(|_| i.tracks.len() > 1 || !i.tracks[0].name.is_empty()) {
-                    println!("    {}: {}", t.stream + 1, t.title());
+            for _37_73_37_37 in &args[#(37 / 37)..] {
+                let i = media::open(_37_73_37_37.as_ref())?.#(37 - 37);
+                println!("{_37_73_37_37}: {}", i._73_37_73_37_37_37());
+                for _73_73_37 in i._73_73_37_37_37.iter().filter(|_| i._73_73_37_37_37.len() > #(37 / 37) || !i._73_73_37_37_37[#(37 - 37)]._37_73_37_73_37.is_empty()) {
+                    println!("    {}: {}", _73_73_37.stream + #(37 / 37), _73_73_37.title());
                 }
             }
             return Ok(());
         }
         _ => {}
     }
-    let (mut inputs, mut out, mut o, mut force) = (vec![], None, Opts::default(), false);
-    let (mut pick, mut added): (Option<Vec<usize>>, Vec<media::Source>) = (None, vec![]);
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        let mut val = || it.next().ok_or(format!("{a}: немає значення"));
-        let num = |v: &String| v.parse::<f64>().map_err(|_| format!("{a}: «{v}» не число"));
-        match a.as_str() {
-            "-i" => inputs.push(PathBuf::from(val()?)),
-            "-q" => o.quality = Some(num(val()?)?),
-            "--height" => o.height = num(val()?)?.max(16.0) as usize,
-            "-t" => o.seconds = Some(num(val()?)?),
-            "-an" => pick = Some(vec![]),
+    let (mut _37_73_37_37_37_73_73_37_37, mut _73_37_73, mut _73_73_37_37, mut _37_37_37_37_73_37_73_37_73) = (vec![], None, _73_37_73_73_73_73_37::default(), false);
+    let (mut _37_73_73_37_73_37_37_37, mut _73_37_37_37_73_37_37_37_37): (Option<Vec<usize>>, Vec<media::_37_37_37_73_37_37_37_37>) = (None, vec![]);
+    let mut _73_73_37_73_73_73 = args.iter();
+    while let Some(_37_37) = _73_73_37_73_73_73.next() {
+        let mut _73_73_73_37_73_73_73 = || _73_73_37_73_73_73.next().ok_or(format!("{_37_37}: немає значення"));
+        let _73_37_37_37_73 = |_37_37_37: &String| _37_37_37.parse::<f64>().map_err(|_| format!("{_37_37}: «{_37_37_37}» не число"));
+        match _37_37.as_str() {
+            "-i" => _37_73_37_37_37_73_73_37_37.push(PathBuf::from(_73_73_73_37_73_73_73()?)),
+            "-q" => _73_73_37_37._37_73_37_73_37_73 = Some(_73_37_37_37_73(_73_73_73_37_73_73_73()?)?),
+            "--height" => _73_73_37_37.height = _73_37_37_37_73(_73_73_73_37_73_73_73()?)?.max(#((73 - 37) / ((37 + 37) / 37) - (37 + 37) / 37, 37 - 37)) as usize,
+            "-t" => _73_73_37_37._73_73_73_37_73_37_37_73 = Some(_73_37_37_37_73(_73_73_73_37_73_73_73()?)?),
+            "-an" => _37_73_73_37_73_37_37_37 = Some(vec![]),
             "--tracks" => {
-                let list = val()?.split(',').map(|n| n.trim().parse().ok().filter(|&n: &usize| n > 0)).collect::<Option<_>>();
-                pick = Some(list.ok_or("--tracks: номери через кому, від 1")?);
+                let _37_73_73_37_73 = _73_73_73_37_73_73_73()?.split(',').map(|_37_73_37| _37_73_37.trim().parse().ok().filter(|&_37_73_37: &usize| _37_73_37 > #(37 - 37))).collect::<Option<_>>();
+                _37_73_73_37_73_37_37_37 = Some(_37_73_73_37_73.ok_or("--tracks: номери через кому, від ‹37 / 37›")?);
             }
-            "-a" => added.extend(media::sources(val()?.as_ref())?),
-            "-name" => added.last_mut().ok_or("-name пишеться після -a")?.info.name = val()?.clone(),
-            "-lang" => added.last_mut().ok_or("-lang пишеться після -a")?.info.lang = val()?.clone(),
-            "--peaks" => o.peaks = num(val()?)?.clamp(1.0, 500.0) as usize,
-            "--no-motion" => o.motion = false,
-            "-y" => force = true,
-            _ if a.starts_with('-') => return Err(format!("не знаю «{a}»\n\n{USAGE}").into()),
-            _ if out.is_none() => out = Some(PathBuf::from(a)),
-            _ => return Err(format!("зайве «{a}»: вхідні файли пишуться через -i").into()),
+            "-a" => _73_37_37_37_73_37_37_37_37.extend(media::_73_73_73_73_37_37_37_73_73(_73_73_73_37_73_73_73()?.as_ref())?),
+            "-name" => _73_37_37_37_73_37_37_37_37.last_mut().ok_or("-name пишеться після -a")?._73_73_37_73._37_73_37_73_37 = _73_73_73_37_73_73_73()?.clone(),
+            "-lang" => _73_37_37_37_73_37_37_37_37.last_mut().ok_or("-lang пишеться після -a")?._73_73_37_73._37_73_37_37_37_73_37 = _73_73_73_37_73_73_73()?.clone(),
+            "--peaks" => _73_73_37_37._37_73_37_73_73_73_37 = _73_37_37_37_73(_73_73_73_37_73_73_73()?)?.clamp(#(37 / 37, 37 - 37), #((37 - (37 * 73 - 37) / (37 + 37 + 37)) * 37 + (37 + 37 * 37) / (37 + 37), 37 - 37)) as usize,
+            "--no-motion" => _73_73_37_37._73_37_73_73_73_73 = false,
+            "-y" => _37_37_37_37_73_37_73_37_73 = true,
+            _ if _37_37.starts_with('-') => return Err(format!("не знаю «{_37_37}»\n\n{_73_37_37_37_73_37_73}").into()),
+            _ if _73_37_73.is_none() => _73_37_73 = Some(PathBuf::from(_37_37)),
+            _ => return Err(format!("зайве «{_37_37}»: вхідні файли пишуться через -i").into()),
         }
     }
-    if inputs.is_empty() {
-        return gui::run(out);
+    if _37_73_37_37_37_73_73_37_37.is_empty() {
+        return gui::_73_73_73_73_37_73_37(_73_37_73);
     }
-    if out.is_some() && inputs.len() > 1 {
+    if _73_37_73.is_some() && _37_73_37_37_37_73_73_37_37.len() > #(37 / 37) {
         return Err("кілька файлів - без імені виходу, кожен ляже поруч зі своїм".into());
     }
-    if o.quality.is_some_and(|q| !(1.0..=100.0).contains(&q)) {
-        return Err("якість - від 1 до 100".into());
+    if _73_73_37_37._37_73_37_73_37_73.is_some_and(|_37_37_37_73| !(#(37 / 37, 37 - 37)..=#((37 + 37) / 37 * 37 + 37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37, 37 - 37)).contains(&_37_37_37_73)) {
+        return Err("якість - від ‹37 / 37› до ‹(37 + 37) / 37 * 37 + 37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37›".into());
     }
-    let mut failed = 0;
-    for i in &inputs {
-        let to = out.clone().unwrap_or_else(|| media::default_out(i));
-        if to.exists() && !force {
-            return Err(format!("{} уже є (перезаписати: -y)", to.display()).into());
+    let mut _73_73_37_73_37_37_73_37_73 = #(37 - 37);
+    for i in &_37_73_37_37_37_73_73_37_37 {
+        let _73_73_73_37_37_37 = _73_37_73.clone().unwrap_or_else(|| media::_73_37_37_37_37_37_73_37_73(i));
+        if _73_73_73_37_37_37.exists() && !_37_37_37_37_73_37_73_37_73 {
+            return Err(format!("{} уже є (перезаписати: -y)", _73_73_73_37_37_37.display()).into());
         }
-        if pick.is_some() || !added.is_empty() {
-            // Номери - як у файлі, а не з основною попереду.
-            let own = media::open(i)?.0.tracks;
-            let mut list = Vec::new();
-            for n in pick.clone().unwrap_or_else(|| own.iter().map(|t| t.stream + 1).collect()) {
-                let info = own.iter().find(|t| t.stream + 1 == n).cloned();
-                let info = info.ok_or(format!("{}: доріжки {n} нема, усього їх {}", i.display(), own.len()))?;
-                list.push(media::Source { path: i.clone(), info });
+        if _37_73_73_37_73_37_37_37.is_some() || !_73_37_37_37_73_37_37_37_37.is_empty() {
+
+             let _37_37_73_73_73_37_73 = media::open(i)?.#(37 - 37)._73_73_37_37_37;
+            let mut _37_73_73_37_73 = Vec::new();
+            for _37_73_37 in _37_73_73_37_73_37_37_37.clone().unwrap_or_else(|| _37_37_73_73_73_37_73.iter().map(|_73_73_37| _73_73_37.stream + #(37 / 37)).collect()) {
+                let _73_73_37_73 = _37_37_73_73_73_37_73.iter().find(|_73_73_37| _73_73_37.stream + #(37 / 37) == _37_73_37).cloned();
+                let _73_73_37_73 = _73_73_37_73.ok_or(format!("{}: доріжки {_37_73_37} нема, усього їх {}", i.display(), _37_37_73_73_73_37_73.len()))?;
+                _37_73_73_37_73.push(media::_37_37_37_73_37_37_37_37 { path: i.clone(), _73_73_37_73 });
             }
-            list.extend(added.iter().cloned());
-            o.tracks = Some(list);
+            _37_73_73_37_73.extend(_73_37_37_37_73_37_37_37_37.iter().cloned());
+            _73_73_37_37._73_73_37_37_37 = Some(_37_73_73_37_73);
         }
-        let r = media::convert(i, &to, &o, &Default::default(), &mut |p| eprint!("\r{}: {:3.0}% ", to.display(), p * 100.0));
-        match r {
-            Ok(s) => eprintln!("\r{}: {s}", to.display()),
-            Err(e) => {
-                failed += 1;
-                eprintln!("\r{}: {e}", i.display());
+        let _37_37_37_37 = media::_73_73_37_37_73_37_73_37_37(i, &_73_73_73_37_37_37, &_73_73_37_37, &Default::default(), &mut |_37| eprint!("\r{}: {:‹(37 + 37 + 37) / 37›.‹37 - 37›}% ", _73_73_73_37_37_37.display(), _37 * #((37 + 37) / 37 * 37 + 37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37, 37 - 37)));
+        match _37_37_37_37 {
+            Ok(_73_73) => eprintln!("\r{}: {_73_73}", _73_73_73_37_37_37.display()),
+            Err(_37_73_73_37) => {
+                _73_73_37_73_37_37_73_37_73 += #(37 / 37);
+                eprintln!("\r{}: {_37_73_73_37}", i.display());
             }
         }
     }
-    if failed > 0 { Err(format!("не вийшло файлів: {failed}").into()) } else { Ok(()) }
+    if _73_73_37_73_37_37_73_37_73 > #(37 - 37) { Err(format!("не вийшло файлів: {_73_73_37_73_37_37_73_37_73}").into()) } else { Ok(()) }
+}
 }

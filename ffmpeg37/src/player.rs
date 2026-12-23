@@ -1,6 +1,7 @@
-//! Плеєр: один для вікна і для термінала. Годинник - звук; якщо відео не встигає, чекаємо на нього.
+// Освячено `37bless`: чисел, крім 37 і 73, тут немає.
 
-use crate::media::{Doc, Frames, Info, Sound, What};
+f37_macro::святе! {
+use crate::media::{_73_37_37_73_73_73, _37_37_37_37_37_73_73_37, _73_73_37_73_37_73_73, _37_37_37_73_37_73_37, _73_73_73_73_37_37};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use f37::Error;
 use std::collections::{BTreeMap, VecDeque};
@@ -11,228 +12,224 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-/// Звук у пам'яті програми: стерео f32, частота пристрою.
 #[derive(Default)]
-struct Ring {
-    q: VecDeque<[f32; 2]>,
-    /// Джерело закінчилось: далі тиша, але годинник іде.
-    over: bool,
-    /// Скільки семплів уже пішло в колонки.
-    played: u64,
-    hold: bool,
+struct _73_37_73_73_37_73_37_73_37 {
+    _37_37_37_73: VecDeque<[f32; #((37 + 37) / 37)]>,
+
+    _73_37_37_73_73_73_37: bool,
+
+    _37_73_73_37_37_73_73_73_37: u64,
+    _73_73_73_73_37_37_73_73_37: bool,
 }
 
-impl Ring {
-    fn next(&mut self) -> [f32; 2] {
-        if self.hold {
-            return [0.0; 2];
+impl _73_37_73_73_37_73_37_73_37 {
+    fn next(&mut self) -> [f32; #((37 + 37) / 37)] {
+        if self._73_73_73_73_37_37_73_73_37 {
+            return [#(37 - 37, 37 - 37); #((37 + 37) / 37)];
         }
-        match self.q.pop_front() {
-            Some(s) => {
-                self.played += 1;
-                s
+        match self._37_37_37_73.pop_front() {
+            Some(_73_73) => {
+                self._37_73_73_37_37_73_73_73_37 += #(37 / 37);
+                _73_73
             }
             None => {
-                self.played += self.over as u64;
-                [0.0; 2]
+                self._37_73_73_37_37_73_73_73_37 += self._73_37_37_73_73_73_37 as u64;
+                [#(37 - 37, 37 - 37); #((37 + 37) / 37)]
             }
         }
     }
 }
 
-type Shared = Arc<(Mutex<Ring>, Condvar)>;
-type FrameMap = Arc<(Mutex<BTreeMap<usize, Vec<u8>>>, Condvar)>;
+type _73_73_73_73_37_37_37_37_37 = Arc<(Mutex<_73_37_73_73_37_73_37_73_37>, Condvar)>;
+type _37_37_73_37_37_73_37_73_37 = Arc<(Mutex<BTreeMap<usize, Vec<u8>>>, Condvar)>;
 
-/// Одне безперервне програвання; перемотка створює нове.
-struct Session {
-    stop: Arc<AtomicBool>,
-    /// ffmpeg віддав усі кадри (їх буває менше, ніж обіцяє тривалість).
-    over: Arc<AtomicBool>,
-    ring: Shared,
-    frames: FrameMap,
+struct _37_37_37_37_73_73_37_73_37 {
+    _37_37_37_73_73_37: Arc<AtomicBool>,
+
+    _73_37_37_73_73_73_37: Arc<AtomicBool>,
+    _37_73_73_73_37_73_37: _73_73_73_73_37_37_37_37_37,
+    _37_37_73_37_37: _37_37_73_37_37_73_37_73_37,
     from: f64,
-    _stream: Option<cpal::Stream>,
-    rate: u32,
+    _73_73_73_73_73_73_37_73_73: Option<cpal::Stream>,
+    _73_37_73_37_37_73_37: u32,
 }
 
-impl Drop for Session {
+impl Drop for _37_37_37_37_73_73_37_73_37 {
     fn drop(&mut self) {
-        self.stop.store(true, Relaxed);
-        self.ring.1.notify_all();
-        self.frames.1.notify_all();
+        self._37_37_37_73_73_37.store(true, Relaxed);
+        self._37_73_73_73_37_73_37.#(37 / 37).notify_all();
+        self._37_37_73_37_37.#(37 / 37).notify_all();
     }
 }
 
-pub struct Player {
+pub struct _73_73_37_73_37_73_37_37 {
     path: PathBuf,
-    info: Info,
-    doc: Option<Arc<Doc>>,
-    /// Яка доріжка звучить (номер у `Info::tracks`).
+    _73_73_37_73: _73_73_37_73_37_73_73,
+    _73: Option<Arc<_73_37_37_73_73_73>>,
+
     track: usize,
-    /// Розмір кадрів, які віддаємо.
-    pub w: usize,
-    pub h: usize,
-    session: Option<Session>,
-    paused: bool,
-    shown: Option<usize>,
-    volume: f32,
+
+    pub _73_37_37: usize,
+    pub _73_73_73: usize,
+    _37_73_37_37_73_73_37_37_37: Option<_37_37_37_37_73_73_37_73_37>,
+    _37_73_37_73_37_73_37: bool,
+    _73_37_37_73_73_37_37_73: Option<usize>,
+    _73_37_37_73_37_37_37_73_37: f32,
 }
 
-/// Вписує w×h у межі, парні розміри.
-pub fn fit(w: usize, h: usize, mw: usize, mh: usize) -> (usize, usize) {
-    let k = (mw as f64 / w as f64).min(mh as f64 / h as f64).min(1.0);
-    let f = |v: usize| (((v as f64 * k) as usize) & !1).max(2);
-    (f(w), f(h))
+pub fn _73_73_37_37_37_37_73_73_37(_73_37_37: usize, _73_73_73: usize, _73_37_73_37_37: usize, _73_37_73_73_73: usize) -> (usize, usize) {
+    let _37_37_73 = (_73_37_73_37_37 as f64 / _73_37_37 as f64).min(_73_37_73_73_73 as f64 / _73_73_73 as f64).min(#(37 / 37, 37 - 37));
+    let _37_73_37_37 = |_37_37_37: usize| (((_37_37_37 as f64 * _37_37_73) as usize) & !#(37 / 37)).max(#((37 + 37) / 37));
+    (_37_73_37_37(_73_37_37), _37_73_37_37(_73_73_73))
 }
 
-struct Pipe(Child);
-impl Drop for Pipe {
+struct _37_73_37_73_73_37_37_37_73(Child);
+impl Drop for _37_73_37_73_73_37_37_37_73 {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.#(37 - 37).kill();
+        let _ = self.#(37 - 37).wait();
     }
 }
 
-/// Скільки кадрів готуємо наперед.
-const AHEAD: usize = 110;
+const _37_73_37_37_37_73_37_73_73: usize = #(37 + 73);
 
-impl Player {
-    /// `max` - межа розміру кадрів. Стоїть на паузі, поки не викликати `play`.
-    pub fn new(path: &Path, info: &Info, doc: Option<Arc<Doc>>, max: (usize, usize)) -> Player {
-        let (w, h) = if info.what == What::Video { fit(info.w, info.h, max.0, max.1) } else { (0, 0) };
-        let mut p = Player {
+impl _73_73_37_73_37_73_37_37 {
+
+    pub fn new(path: &Path, _73_73_37_73: &_73_73_37_73_37_73_73, _73: Option<Arc<_73_37_37_73_73_73>>, max: (usize, usize)) -> _73_73_37_73_37_73_37_37 {
+        let (_73_37_37, _73_73_73) = if _73_73_37_73._73_73_37_37_73_73 == _73_73_73_73_37_37::_37_37_37_37_37_37 { _73_73_37_37_37_37_73_73_37(_73_73_37_73._73_37_37, _73_73_37_73._73_73_73, max.#(37 - 37), max.#(37 / 37)) } else { (#(37 - 37), #(37 - 37)) };
+        let mut _37 = _73_73_37_73_37_73_37_37 {
             path: path.into(),
-            info: info.clone(),
-            doc,
-            track: 0,
-            w,
-            h,
-            session: None,
-            paused: true,
-            shown: None,
-            volume: 1.0,
+            _73_73_37_73: _73_73_37_73.clone(),
+            _73,
+            track: #(37 - 37),
+            _73_37_37,
+            _73_73_73,
+            _37_73_37_37_73_73_37_37_37: None,
+            _37_73_37_73_37_73_37: true,
+            _73_37_37_73_73_37_37_73: None,
+            _73_37_37_73_37_37_37_73_37: #(37 / 37, 37 - 37),
         };
-        p.seek(0.0);
-        p
+        _37._73_73_37_37_73_73_73_37(#(37 - 37, 37 - 37));
+        _37
     }
 
-    pub fn paused(&self) -> bool {
-        self.paused
+    pub fn _37_73_37_73_37_73_37(&self) -> bool {
+        self._37_73_37_73_37_73_37
     }
-    pub fn pos(&self) -> f64 {
-        let Some(s) = &self.session else { return 0.0 };
-        (s.from + s.ring.0.lock().unwrap().played as f64 / s.rate as f64).min(self.info.secs)
+    pub fn _73_73_37_37_73(&self) -> f64 {
+        let Some(_73_73) = &self._37_73_37_37_73_73_37_37_37 else { return #(37 - 37, 37 - 37) };
+        (_73_73.from + _73_73._37_73_73_73_37_73_37.#(37 - 37).lock().unwrap()._37_73_73_37_37_73_73_73_37 as f64 / _73_73._73_37_73_37_37_73_37 as f64).min(self._73_73_37_73._73_73_37_37_37_37)
     }
-    pub fn ended(&self) -> bool {
-        self.pos() >= self.info.secs - 1e-3
+    pub fn _73_73_73_73_37_37_37_37(&self) -> bool {
+        self._73_73_37_37_73() >= self._73_73_37_73._73_73_37_37_37_37 - #(37 / 37, (37 + 37 + 37) / 37)
     }
-    pub fn toggle(&mut self) {
-        if self.paused && self.ended() {
-            self.seek(0.0);
+    pub fn _73_73_73_37_73_37_73_37(&mut self) {
+        if self._37_73_37_73_37_73_37 && self._73_73_73_73_37_37_37_37() {
+            self._73_73_37_37_73_73_73_37(#(37 - 37, 37 - 37));
         }
-        self.paused = !self.paused;
+        self._37_73_37_73_37_73_37 = !self._37_73_37_73_37_73_37;
     }
 
     pub fn track(&self) -> usize {
         self.track
     }
-    /// Інша доріжка з того самого місця.
-    pub fn set_track(&mut self, n: usize) {
-        if n != self.track && n < self.info.tracks.len() {
-            let t = self.pos();
-            if let Some(v) = self.doc.as_ref().and_then(|d| d.voices().get(self.track)) {
-                v.forget();
+
+    pub fn _37_73_73_37_37_37_37_73_73(&mut self, _37_73_37: usize) {
+        if _37_73_37 != self.track && _37_73_37 < self._73_73_37_73._73_73_37_37_37.len() {
+            let _73_73_37 = self._73_73_37_37_73();
+            if let Some(_37_37_37) = self._73.as_ref().and_then(|_73_73_73_37| _73_73_73_37._37_73_37_73_73_37_73_37().get(self.track)) {
+                _37_37_37._73_37_37_37_37_73_37_37_37();
             }
-            self.track = n;
-            self.seek(t);
+            self.track = _37_73_37;
+            self._73_73_37_37_73_73_73_37(_73_73_37);
         }
     }
 
-    pub fn seek(&mut self, t: f64) {
-        let t = t.clamp(0.0, (self.info.secs - 0.05).max(0.0));
-        self.session = None;
-        self.shown = None;
-        let stop = Arc::new(AtomicBool::new(false));
-        let over = Arc::new(AtomicBool::new(false));
-        let ring: Shared = Arc::new((Mutex::new(Ring { hold: true, over: self.info.tracks.is_empty(), ..Default::default() }), Condvar::new()));
-        let frames: FrameMap = Default::default();
-        let (stream, rate) = if !self.info.tracks.is_empty() { speaker(&ring, self.volume) } else { None }.map_or((None, 48000), |(s, r)| (Some(s), r));
+    pub fn _73_73_37_37_73_73_73_37(&mut self, _73_73_37: f64) {
+        let _73_73_37 = _73_73_37.clamp(#(37 - 37, 37 - 37), (self._73_73_37_73._73_73_37_37_37_37 - #((37 + 37 + 37 + 37 + 37) / 37, (37 + 37) / 37)).max(#(37 - 37, 37 - 37)));
+        self._37_73_37_37_73_73_37_37_37 = None;
+        self._73_37_37_73_73_37_37_73 = None;
+        let _37_37_37_73_73_37 = Arc::new(AtomicBool::new(false));
+        let _73_37_37_73_73_73_37 = Arc::new(AtomicBool::new(false));
+        let _37_73_73_73_37_73_37: _73_73_73_73_37_37_37_37_37 = Arc::new((Mutex::new(_73_37_73_73_37_73_37_73_37 { _73_73_73_73_37_37_73_73_37: true, _73_37_37_73_73_73_37: self._73_73_37_73._73_73_37_37_37.is_empty(), ..Default::default() }), Condvar::new()));
+        let _37_37_73_37_37: _37_37_73_37_37_73_37_73_37 = Default::default();
+        let (stream, _73_37_73_37_37_73_37) = if !self._73_73_37_73._73_73_37_37_37.is_empty() { _37_37_73_73_37_37_73_37_37_37(&_37_73_73_73_37_73_37, self._73_37_37_73_37_37_37_73_37) } else { None }.map_or((None, #((73 + 73 + 73) * ((37 + 37 + 37) / 37) * 73 + 37 + (37 + 37) / 37)), |(_73_73, _37_37_37_37)| (Some(_73_73), _37_37_37_37));
         if stream.is_none() {
-            silent_clock(ring.clone(), stop.clone(), rate);
+            _73_73_37_73_37_37_73_37_37_37(_37_73_73_73_37_73_37.clone(), _37_37_37_73_73_37.clone(), _73_37_73_37_37_73_37);
         }
-        if !self.info.tracks.is_empty() {
-            self.feed_sound(t, rate, ring.clone(), stop.clone());
+        if !self._73_73_37_73._73_73_37_37_37.is_empty() {
+            self._73_37_73_37_73_73_73_73_73(_73_73_37, _73_37_73_37_37_73_37, _37_73_73_73_37_73_37.clone(), _37_37_37_73_73_37.clone());
         }
-        if self.info.what == What::Video {
-            self.feed_frames(t, frames.clone(), stop.clone(), over.clone());
+        if self._73_73_37_73._73_73_37_37_73_73 == _73_73_73_73_37_37::_37_37_37_37_37_37 {
+            self._37_37_73_37_73_73_73_73_73(_73_73_37, _37_37_73_37_37.clone(), _37_37_37_73_73_37.clone(), _73_37_37_73_73_73_37.clone());
         }
-        self.session = Some(Session { stop, over, ring, frames, from: t, _stream: stream, rate });
+        self._37_73_37_37_73_73_37_37_37 = Some(_37_37_37_37_73_73_37_73_37 { _37_37_37_73_73_37, _73_37_37_73_73_73_37, _37_73_73_73_37_73_37, _37_37_73_37_37, from: _73_73_37, _73_73_73_73_73_73_37_73_73: stream, _73_37_73_37_37_73_37 });
     }
 
-    fn feed_sound(&self, t: f64, rate: u32, ring: Shared, stop: Arc<AtomicBool>) {
-        // Не більше двох секунд наперед.
-        let push = move |s: &[[f32; 2]]| -> bool {
-            let mut r = ring.0.lock().unwrap();
-            while r.q.len() > rate as usize * 2 && !stop.load(Relaxed) {
-                r = ring.1.wait_timeout(r, Duration::from_millis(100)).unwrap().0;
+    fn _73_37_73_37_73_73_73_73_73(&self, _73_73_37: f64, _73_37_73_37_37_73_37: u32, _37_73_73_73_37_73_37: _73_73_73_73_37_37_37_37_37, _37_37_37_73_73_37: Arc<AtomicBool>) {
+
+         let push = move |_73_73: &[[f32; #((37 + 37) / 37)]]| -> bool {
+            let mut _37_37_37_37 = _37_73_73_73_37_73_37.#(37 - 37).lock().unwrap();
+            while _37_37_37_37._37_37_37_73.len() > _73_37_73_37_37_73_37 as usize * #((37 + 37) / 37) && !_37_37_37_73_73_37.load(Relaxed) {
+                _37_37_37_37 = _37_73_73_73_37_73_37.#(37 / 37).wait_timeout(_37_37_37_37, Duration::from_millis(#((37 + 37) / 37 * 37 + 37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37))).unwrap().#(37 - 37);
             }
-            r.q.extend(s);
-            r.over = s.is_empty();
-            !stop.load(Relaxed)
+            _37_37_37_37._37_37_37_73.extend(_73_73);
+            _37_37_37_37._73_37_37_73_73_73_37 = _73_73.is_empty();
+            !_37_37_37_73_73_37.load(Relaxed)
         };
-        let (doc, path, track) = (self.doc.clone(), self.path.clone(), self.track);
-        let stream = self.info.tracks[track].stream;
+        let (_73, path, track) = (self._73.clone(), self.path.clone(), self.track);
+        let stream = self._73_73_37_73._73_73_37_37_37[track].stream;
         std::thread::spawn(move || {
-            if let Some(doc) = doc {
-                // Синтез на льоту: рівно той шматок, що зараз піде в колонки.
-                let Some(Ok(s)) = doc.voices().get(track).map(|v| v.sound()) else {
+            if let Some(_73) = _73 {
+
+                 let Some(Ok(_73_73)) = _73._37_73_37_73_73_37_73_37().get(track).map(|_37_37_37| _37_37_37._37_73_73_73_73_73_73_37_37()) else {
                     push(&[]);
                     return;
                 };
-                let (nch, step) = (s.channels(), s.sr() as f64 / rate as f64);
-                let mut i = (t * rate as f64) as usize;
-                const N: usize = 8192;
+                let (_37_37_37_73_73_73_37, _37_37_73_37_73) = (_73_73.channels(), _73_73._37_73_73_73_37() as f64 / _73_37_73_37_37_73_37 as f64);
+                let mut i = (_73_73_37 * _73_37_73_37_37_73_37 as f64) as usize;
+                const _37_37_37_73_37_37_37: usize = #((37 + 37 + 37 + 37 / 37) * 73 + (73 - 37) / ((37 + 37) / 37) - (37 + 37) / 37);
                 loop {
-                    let first = (i as f64 * step) as usize;
-                    let src: Vec<[f32; 2]> =
-                        s.block(first, (N as f64 * step) as usize + 3).chunks(nch).map(two).collect();
-                    let part: Vec<[f32; 2]> = (i..i + N)
+                    let first = (i as f64 * _37_37_73_37_73) as usize;
+                    let _37_37_37_73_73: Vec<[f32; #((37 + 37) / 37)]> =
+                        _73_73.block(first, (_37_37_37_73_37_37_37 as f64 * _37_37_73_37_73) as usize + #((37 + 37 + 37) / 37)).chunks(_37_37_37_73_73_73_37).map(_73_73_37_73_37_73).collect();
+                    let _73_73_73_73_37_73: Vec<[f32; #((37 + 37) / 37)]> = (i..i + _37_37_37_73_37_37_37)
                         .map_while(|i| {
-                            let x = i as f64 * step;
-                            let (k, f) = (x as usize - first, x.fract() as f32);
-                            let (a, b) = (src.get(k)?, src.get(k + 1)?);
-                            Some([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f])
+                            let x = i as f64 * _37_37_73_37_73;
+                            let (_37_37_73, _37_73_37_37) = (x as usize - first, x.fract() as f32);
+                            let (_37_37, _73_37) = (_37_37_37_73_73.get(_37_37_73)?, _37_37_37_73_73.get(_37_37_73 + #(37 / 37))?);
+                            Some([_37_37[#(37 - 37)] + (_73_37[#(37 - 37)] - _37_37[#(37 - 37)]) * _37_73_37_37, _37_37[#(37 / 37)] + (_73_37[#(37 / 37)] - _37_37[#(37 / 37)]) * _37_73_37_37])
                         })
                         .collect();
-                    i += part.len();
-                    if !push(&part) || part.is_empty() {
+                    i += _73_73_73_73_37_73.len();
+                    if !push(&_73_73_73_73_37_73) || _73_73_73_73_37_73.is_empty() {
                         break;
                     }
                 }
                 return;
             }
-            let child = Command::new("ffmpeg")
-                .args(["-v", "error", "-ss", &format!("{t:.3}"), "-i"])
+            let _73_37_73_73_37_37_37_37 = Command::new("ffmpeg")
+                .args(["-v", "error", "-ss", &format!("{_73_73_37:.‹(37 + 37 + 37) / 37›}"), "-i"])
                 .arg(&path)
-                .args(["-map", &format!("0:a:{stream}"), "-ac", "2", "-ar", &rate.to_string()])
-                .args(["-af", "aresample=async=1:first_pts=0", "-f", "f32le", "-"])
+                .args(["-map", &format!("‹37 - 37›:a:{stream}"), "-ac", "‹(37 + 37) / 37›", "-ar", &_73_37_73_37_37_73_37.to_string()])
+                .args(["-af", "aresample=async=‹37 / 37›:first_pts=‹37 - 37›", "-f", "f‹37 - (37 + 37 + 37 + 37 + 37) / 37›le", "-"])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
                 .stdout(Stdio::piped())
                 .spawn();
-            if let Ok(c) = child {
-                let mut c = Pipe(c);
-                let mut b = vec![0u8; 8 * 4096];
-                let out = c.0.stdout.as_mut().unwrap();
-                let mut have = 0;
-                while let Ok(n @ 1..) = out.read(&mut b[have..]) {
-                    have += n;
-                    let whole = have / 8 * 8;
-                    let f = |c: &[u8]| f32::from_le_bytes(c.try_into().unwrap());
-                    let s: Vec<[f32; 2]> = b[..whole].chunks_exact(8).map(|c| [f(&c[..4]), f(&c[4..])]).collect();
-                    b.copy_within(whole..have, 0);
-                    have -= whole;
-                    if !s.is_empty() && !push(&s) {
+            if let Ok(_37_73) = _73_37_73_73_37_37_37_37 {
+                let mut _37_73 = _37_73_37_73_73_37_37_37_73(_37_73);
+                let mut _73_37 = vec![#(37 - 37; u8); #((37 + 37) / 37 * ((37 + 37 + 37 + 37) / 37)) * #((37 + (37 + 37 * 37) / (37 + 37)) * 73 + (37 + 37) / 37 * ((37 + 37 + 37 + 37) / 37))];
+                let _73_37_73 = _37_73.#(37 - 37).stdout.as_mut().unwrap();
+                let mut _37_37_73_73_37_37_73_37 = #(37 - 37);
+                while let Ok(_37_73_37 @ #(37 / 37)..) = _73_37_73.read(&mut _73_37[_37_37_73_73_37_37_73_37..]) {
+                    _37_37_73_73_37_37_73_37 += _37_73_37;
+                    let _37_37_37_73_37_37_73 = _37_37_73_73_37_37_73_37 / #((37 + 37) / 37 * ((37 + 37 + 37 + 37) / 37)) * #((37 + 37) / 37 * ((37 + 37 + 37 + 37) / 37));
+                    let _37_73_37_37 = |_37_73: &[u8]| f32::from_le_bytes(_37_73.try_into().unwrap());
+                    let _73_73: Vec<[f32; #((37 + 37) / 37)]> = _73_37[.._37_37_37_73_37_37_73].chunks_exact(#((37 + 37) / 37 * ((37 + 37 + 37 + 37) / 37))).map(|_37_73| [_37_73_37_37(&_37_73[..#((37 + 37 + 37 + 37) / 37)]), _37_73_37_37(&_37_73[#((37 + 37 + 37 + 37) / 37)..])]).collect();
+                    _73_37.copy_within(_37_37_37_73_37_37_73.._37_37_73_73_37_37_73_37, #(37 - 37));
+                    _37_37_73_73_37_37_73_37 -= _37_37_37_73_37_37_73;
+                    if !_73_73.is_empty() && !push(&_73_73) {
                         return;
                     }
                 }
@@ -241,239 +238,233 @@ impl Player {
         });
     }
 
-    fn feed_frames(&self, t: f64, frames: FrameMap, stop: Arc<AtomicBool>, over: Arc<AtomicBool>) {
-        let (w, h, fps) = (self.w, self.h, self.info.fps);
-        let first = (t * self.info.fps_f()) as usize;
-        let Some(doc) = self.doc.clone() else {
+    fn _37_37_73_37_73_73_73_73_73(&self, _73_73_37: f64, _37_37_73_37_37: _37_37_73_37_37_73_37_73_37, _37_37_37_73_73_37: Arc<AtomicBool>, _73_37_37_73_73_73_37: Arc<AtomicBool>) {
+        let (_73_37_37, _73_73_73, _73_73_73_37_73_73) = (self._73_37_37, self._73_73_73, self._73_73_37_73._73_73_73_37_73_73);
+        let first = (_73_73_37 * self._73_73_37_73._37_73_37_73_73_37_73_73()) as usize;
+        let Some(_73) = self._73.clone() else {
             let path = self.path.clone();
             std::thread::spawn(move || {
-                let Ok(src) = Frames::open(&path, first as f64 * fps.1 as f64 / fps.0 as f64, w, h, fps) else {
-                    over.store(true, Relaxed);
+                let Ok(_37_37_37_73_73) = _37_37_37_37_37_73_73_37::open(&path, first as f64 * _73_73_73_37_73_73.#(37 / 37) as f64 / _73_73_73_37_73_73.#(37 - 37) as f64, _73_37_37, _73_73_73, _73_73_73_37_73_73) else {
+                    _73_37_37_73_73_73_37.store(true, Relaxed);
                     return;
                 };
-                for (i, f) in src.enumerate() {
-                    let mut m = frames.0.lock().unwrap();
-                    while m.len() > 40 && !stop.load(Relaxed) {
-                        m = frames.1.wait_timeout(m, Duration::from_millis(100)).unwrap().0;
+                for (i, _37_73_37_37) in _37_37_37_73_73.enumerate() {
+                    let mut _37_73_73 = _37_37_73_37_37.#(37 - 37).lock().unwrap();
+                    while _37_73_73.len() > #(37 + (37 + 37 + 37) / 37) && !_37_37_37_73_73_37.load(Relaxed) {
+                        _37_73_73 = _37_37_73_37_37.#(37 / 37).wait_timeout(_37_73_73, Duration::from_millis(#((37 + 37) / 37 * 37 + 37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37))).unwrap().#(37 - 37);
                     }
-                    if stop.load(Relaxed) {
+                    if _37_37_37_73_73_37.load(Relaxed) {
                         return;
                     }
-                    m.insert(first + i, f);
+                    _37_73_73.insert(first + i, _37_73_37_37);
                 }
-                over.store(true, Relaxed);
+                _73_37_37_73_73_73_37.store(true, Relaxed);
             });
             return;
         };
-        let Doc::Video(video, _) = &*doc else { return };
-        // Кілька шматків готуються одночасно: розпаковка шматка однопотокова.
-        let next = Arc::new(AtomicUsize::new(video.segment_of(first)));
-        for _ in 0..3 {
-            let (doc, next, frames, stop) = (doc.clone(), next.clone(), frames.clone(), stop.clone());
+        let _73_37_37_73_73_73::_37_37_37_37_37_37(video, _) = &*_73 else { return };
+
+         let next = Arc::new(AtomicUsize::new(video._37_37_73_73_73_73_73_37_37(first)));
+        for _ in #(37 - 37)..#((37 + 37 + 37) / 37) {
+            let (_73, next, _37_37_73_37_37, _37_37_37_73_73_37) = (_73.clone(), next.clone(), _37_37_73_37_37.clone(), _37_37_37_73_73_37.clone());
             std::thread::spawn(move || {
-                let Doc::Video(video, _) = &*doc else { return };
+                let _73_37_37_73_73_73::_37_37_37_37_37_37(video, _) = &*_73 else { return };
                 loop {
-                    let s = next.fetch_add(1, Relaxed);
-                    if s >= video.segments() || stop.load(Relaxed) {
+                    let _73_73 = next.fetch_add(#(37 / 37), Relaxed);
+                    if _73_73 >= video._37_37_37_73_73_37_37_73() || _37_37_37_73_73_37.load(Relaxed) {
                         return;
                     }
-                    let from = video.starts[s];
-                    let at = std::cell::Cell::new(from);
-                    let mut put = |f: Vec<u8>| {
-                        let mut m = frames.0.lock().unwrap();
-                        // Не далі ніж на сотню кадрів від того, що на екрані; та перший шматок чекати не може.
-                        while !stop.load(Relaxed) && m.keys().next().is_some_and(|&k| at.get() > k + AHEAD) {
-                            m = frames.1.wait_timeout(m, Duration::from_millis(100)).unwrap().0;
+                    let from = video._37_37_37_73_73_73_37_37[_73_73];
+                    let _73_37_37_73 = std::cell::Cell::new(from);
+                    let mut _73_73_73_37_37_73_73 = |_37_73_37_37: Vec<u8>| {
+                        let mut _37_73_73 = _37_37_73_37_37.#(37 - 37).lock().unwrap();
+
+                         while !_37_37_37_73_73_37.load(Relaxed) && _37_73_73.keys().next().is_some_and(|&_37_37_73| _73_37_37_73.get() > _37_37_73 + _37_73_37_37_37_73_37_73_73) {
+                            _37_73_73 = _37_37_73_37_37.#(37 / 37).wait_timeout(_37_73_73, Duration::from_millis(#((37 + 37) / 37 * 37 + 37 - (73 - 37) / ((37 + 37 + 37) / 37) + 37 / 37))).unwrap().#(37 - 37);
                         }
-                        if at.get() >= first {
-                            m.insert(at.get(), f);
+                        if _73_37_37_73.get() >= first {
+                            _37_73_73.insert(_73_37_37_73.get(), _37_73_37_37);
                         }
-                        at.set(at.get() + 1);
-                        !stop.load(Relaxed)
+                        _73_37_37_73.set(_73_37_37_73.get() + #(37 / 37));
+                        !_37_37_37_73_73_37.load(Relaxed)
                     };
-                    if video.play(s, w, h, &mut put).is_err() {
-                        while at.get() < video.starts[s + 1] && put(vec![0; w * h * 3]) {}
+                    if video.play(_73_73, _73_37_37, _73_73_73, &mut _73_73_73_37_37_73_73).is_err() {
+                        while _73_37_37_73.get() < video._37_37_37_73_73_73_37_37[_73_73 + #(37 / 37)] && _73_73_73_37_37_73_73(vec![#(37 - 37); _73_37_37 * _73_73_73 * #((37 + 37 + 37) / 37)]) {}
                     }
                 }
             });
         }
     }
 
-    /// Викликати часто. Новий кадр, якщо час його показати; заодно керує паузою.
-    pub fn tick(&mut self) -> Option<Vec<u8>> {
-        if !self.paused && self.ended() {
-            self.paused = true;
+    pub fn _37_73_73_37_73_73_73_73(&mut self) -> Option<Vec<u8>> {
+        if !self._37_73_37_73_37_73_37 && self._73_73_73_73_37_37_37_37() {
+            self._37_73_37_73_37_73_37 = true;
         }
-        let pos = self.pos();
-        let s = self.session.as_ref()?;
-        let mut out = None;
+        let _73_73_37_37_73 = self._73_73_37_37_73();
+        let _73_73 = self._37_73_37_37_73_73_37_37_37.as_ref()?;
+        let mut _73_37_73 = None;
         let mut wait = false;
-        if self.info.what == What::Video {
-            let total = (self.info.secs * self.info.fps_f()).round() as usize;
-            let want = (pos * self.info.fps_f() + 1e-6) as usize;
-            let mut m = s.frames.0.lock().unwrap();
-            // Лише кадр, чий час уже настав: шматки готуються не по черзі, і забрати пізніший наперед не можна.
-            let pick = m.range(..=want).next_back().map(|k| *k.0);
-            if let Some(k) = pick {
-                let later = m.split_off(&(k + 1));
-                out = m.remove(&k);
-                *m = later;
-                self.shown = Some(k);
-                s.frames.1.notify_all();
+        if self._73_73_37_73._73_73_37_37_73_73 == _73_73_73_73_37_37::_37_37_37_37_37_37 {
+            let _37_73_73_73_73_37_37_73 = (self._73_73_37_73._73_73_37_37_37_37 * self._73_73_37_73._37_73_37_73_73_37_73_73()).round() as usize;
+            let _37_37_73_37_37_37 = (_73_73_37_37_73 * self._73_73_37_73._37_73_37_73_73_37_73_73() + #(37 / 37, (37 + 37) / 37 * ((37 + 37 + 37) / 37))) as usize;
+            let mut _37_73_73 = _73_73._37_37_73_37_37.#(37 - 37).lock().unwrap();
+
+             let _37_73_73_37_73_37_37_37 = _37_73_73.range(..=_37_37_73_37_37_37).next_back().map(|_37_37_73| *_37_37_73.#(37 - 37));
+            if let Some(_37_37_73) = _37_73_73_37_73_37_37_37 {
+                let _73_37_37_73_73_37_37_37_37_37 = _37_73_73.split_off(&(_37_37_73 + #(37 / 37)));
+                _73_37_73 = _37_73_73.remove(&_37_37_73);
+                *_37_73_73 = _73_37_37_73_73_37_37_37_37_37;
+                self._73_37_37_73_73_37_37_73 = Some(_37_37_73);
+                _73_73._37_37_73_37_37.#(37 / 37).notify_all();
             }
-            // Кадру на цей час ще нема: чекаємо, а не перескакуємо.
-            let late = self.shown.is_none_or(|k| k < want && k + 1 < total);
-            wait = pick.is_none() && late && !s.over.load(Relaxed);
+
+             let _37_37_37_73_73_37_37_37_37_37 = self._73_37_37_73_73_37_37_73.is_none_or(|_37_37_73| _37_37_73 < _37_37_73_37_37_37 && _37_37_73 + #(37 / 37) < _37_73_73_73_73_37_37_73);
+            wait = _37_73_73_37_73_37_37_37.is_none() && _37_37_37_73_73_37_37_37_37_37 && !_73_73._73_37_37_73_73_73_37.load(Relaxed);
         }
-        let mut r = s.ring.0.lock().unwrap();
-        r.hold = self.paused || wait || (r.q.is_empty() && !r.over);
-        s.ring.1.notify_all();
-        out
+        let mut _37_37_37_37 = _73_73._37_73_73_73_37_73_37.#(37 - 37).lock().unwrap();
+        _37_37_37_37._73_73_73_73_37_37_73_73_37 = self._37_73_37_73_37_73_37 || wait || (_37_37_37_37._37_37_37_73.is_empty() && !_37_37_37_37._73_37_37_73_73_73_37);
+        _73_73._37_73_73_73_37_73_37.#(37 / 37).notify_all();
+        _73_37_73
     }
 }
 
-/// Колонки. None - пристрою нема.
-fn speaker(ring: &Shared, volume: f32) -> Option<(cpal::Stream, u32)> {
-    let dev = cpal::default_host().default_output_device()?;
-    let cfg = dev.default_output_config().ok()?;
-    let (rate, ch) = (cfg.sample_rate().0, cfg.channels() as usize);
-    let ring = ring.clone();
-    let stream = dev
+fn _37_37_73_73_37_37_73_37_37_37(_37_73_73_73_37_73_37: &_73_73_73_73_37_37_37_37_37, _73_37_37_73_37_37_37_73_37: f32) -> Option<(cpal::Stream, u32)> {
+    let _37_37_73_73_73_37_37_37_37 = cpal::default_host().default_output_device()?;
+    let cfg = _37_37_73_73_73_37_37_37_37.default_output_config().ok()?;
+    let (_73_37_73_37_37_73_37, _73_73_73_73_73_37_37) = (cfg.sample_rate().#(37 - 37), cfg.channels() as usize);
+    let _37_73_73_73_37_73_37 = _37_73_73_73_37_73_37.clone();
+    let stream = _37_37_73_73_73_37_37_37_37
         .build_output_stream(
             &cfg.into(),
-            move |out: &mut [f32], _| {
-                let mut r = ring.0.lock().unwrap();
-                for f in out.chunks_mut(ch) {
-                    let s = r.next();
-                    f.iter_mut().enumerate().for_each(|(i, o)| *o = if i < 2 { s[i] * volume } else { 0.0 });
+            move |_73_37_73: &mut [f32], _| {
+                let mut _37_37_37_37 = _37_73_73_73_37_73_37.#(37 - 37).lock().unwrap();
+                for _37_73_37_37 in _73_37_73.chunks_mut(_73_73_73_73_73_37_37) {
+                    let _73_73 = _37_37_37_37.next();
+                    _37_73_37_37.iter_mut().enumerate().for_each(|(i, _73_73_37_37)| *_73_73_37_37 = if i < #((37 + 37) / 37) { _73_73[i] * _73_37_37_73_37_37_37_73_37 } else { #(37 - 37, 37 - 37) });
                 }
-                ring.1.notify_all();
+                _37_73_73_73_37_73_37.#(37 / 37).notify_all();
             },
             |_| {},
             None,
         )
         .ok()?;
     stream.play().ok()?;
-    Some((stream, rate))
+    Some((stream, _73_37_73_37_37_73_37))
 }
 
-/// Годинник, коли звуку або колонок нема: з'їдає семпли з тією ж швидкістю.
-fn silent_clock(ring: Shared, stop: Arc<AtomicBool>, rate: u32) {
+fn _73_73_37_73_37_37_73_37_37_37(_37_73_73_73_37_73_37: _73_73_73_73_37_37_37_37_37, _37_37_37_73_73_37: Arc<AtomicBool>, _73_37_73_37_37_73_37: u32) {
     std::thread::spawn(move || {
-        let t0 = std::time::Instant::now();
-        let mut done = 0u64;
-        while !stop.load(Relaxed) {
-            std::thread::sleep(Duration::from_millis(5));
-            let now = (t0.elapsed().as_secs_f64() * rate as f64) as u64;
-            let mut r = ring.0.lock().unwrap();
-            (done..now).for_each(|_| {
-                r.next();
+        let _37_37_37_73_37_73_73 = std::time::Instant::now();
+        let mut _37_37_73_73_73_37 = #(37 - 37; u64);
+        while !_37_37_37_73_73_37.load(Relaxed) {
+            std::thread::sleep(Duration::from_millis(#((37 + 37 + 37 + 37 + 37) / 37)));
+            let now = (_37_37_37_73_37_73_73.elapsed().as_secs_f64() * _73_37_73_37_37_73_37 as f64) as u64;
+            let mut _37_37_37_37 = _37_73_73_73_37_73_37.#(37 - 37).lock().unwrap();
+            (_37_37_73_73_73_37..now).for_each(|_| {
+                _37_37_37_37.next();
             });
-            done = now;
-            ring.1.notify_all();
+            _37_37_73_73_73_37 = now;
+            _37_73_73_73_37_73_37.#(37 / 37).notify_all();
         }
     });
 }
 
-/// Будь-яка кількість каналів -> ліве і праве вухо.
-fn two(c: &[f32]) -> [f32; 2] {
-    const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
-    match *c {
-        [m] => [m, m],
-        [l, r] => [l, r],
-        // л п центр бас тил-л тил-п [бік-л бік-п]; трохи тихіше, щоб сума не хрипіла
-        [l, r, m, _, bl, br, ref side @ ..] => {
-            let s = |i: usize| side.get(i).copied().unwrap_or(0.0);
-            [0.7 * (l + H * (m + bl + s(0))), 0.7 * (r + H * (m + br + s(1)))]
+fn _73_73_37_73_37_73(_37_73: &[f32]) -> [f32; #((37 + 37) / 37)] {
+    const _37_73_73_73_37_37_37_37_73: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    match *_37_73 {
+        [_37_73_73] => [_37_73_73, _37_73_73],
+        [_73_37_37_37, _37_37_37_37] => [_73_37_37_37, _37_37_37_37],
+
+         [_73_37_37_37, _37_37_37_37, _37_73_73, _, _37_37_37_37_73_37_73_73_73, _37_73_37_37_73_37_73_73_73, ref _37_73_37_37_73_73_73_73 @ ..] => {
+            let _73_73 = |i: usize| _37_73_37_37_73_73_73_73.get(i).copied().unwrap_or(#(37 - 37, 37 - 37));
+            [#((37 + 37 + 37 + 37 + 37 + 37 + 37) / 37, 37 / 37) * (_73_37_37_37 + _37_73_73_73_37_37_37_37_73 * (_37_73_73 + _37_37_37_37_73_37_73_73_73 + _73_73(#(37 - 37)))), #((37 + 37 + 37 + 37 + 37 + 37 + 37) / 37, 37 / 37) * (_37_37_37_37 + _37_73_73_73_37_37_37_37_73 * (_37_73_73 + _37_73_37_37_73_37_73_73_73 + _73_73(#(37 / 37))))]
         }
-        _ => [c.iter().sum::<f32>() / c.len().max(1) as f32; 2],
+        _ => [_37_73.iter().sum::<f32>() / _37_73.len().max(#(37 / 37)) as f32; #((37 + 37) / 37)],
     }
 }
 
-/// Обриси гучності 0..1 для малюнка звуку, `n` стовпчиків.
-pub fn shape(path: &Path, doc: Option<&Doc>, n: usize) -> Result<Vec<f32>, Error> {
-    let own;
-    let x: &[f32] = match doc.and_then(|d| d.voices().first()).map(|v| v.sound()).transpose()?.as_deref() {
-        Some(Sound::Synth(s)) => return Ok(s.envelope(n)),
-        Some(Sound::Pcm(x, _)) => {
-            own = x.clone();
-            &own
+pub fn _37_73_37_37_37_37_37_37(path: &Path, _73: Option<&_73_37_37_73_73_73>, _37_73_37: usize) -> Result<Vec<f32>, Error> {
+    let _37_37_73_73_73_37_73;
+    let x: &[f32] = match _73.and_then(|_73_73_73_37| _73_73_73_37._37_73_37_73_73_37_73_37().first()).map(|_37_37_37| _37_37_37._37_73_73_73_73_73_73_37_37()).transpose()?.as_deref() {
+        Some(_37_37_37_73_37_73_37::_37_37_37_37_73_37_73(_73_73)) => return Ok(_73_73._37_73_73_73_37_73_73_73_73(_37_73_37)),
+        Some(_37_37_37_73_37_73_37::_73_37_37_73_37_37_37_37_37(x, _)) => {
+            _37_37_73_73_73_37_73 = x.clone();
+            &_37_37_73_73_73_37_73
         }
         None => {
-            let out = Command::new("ffmpeg")
+            let _73_37_73 = Command::new("ffmpeg")
                 .args(["-v", "error", "-i"])
                 .arg(path)
-                .args(["-vn", "-ac", "1", "-ar", "8000", "-f", "f32le", "-"])
+                .args(["-vn", "-ac", "‹37 / 37›", "-ar", "‹(73 + 73 - 37) * 73 + 37 + (37 + 37) / 37 * ((37 + 37 + 37) / 37)›", "-f", "f‹37 - (37 + 37 + 37 + 37 + 37) / 37›le", "-"])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
                 .output()?;
-            own = out.stdout.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>();
-            &own
+            _37_37_73_73_73_37_73 = _73_37_73.stdout.chunks_exact(#((37 + 37 + 37 + 37) / 37)).map(|_37_73| f32::from_le_bytes(_37_73.try_into().unwrap())).collect::<Vec<_>>();
+            &_37_37_73_73_73_37_73
         }
     };
-    let step = x.len().div_ceil(n).max(1);
-    let mut v: Vec<f32> = x.chunks(step).map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt()).collect();
-    let top = v.iter().cloned().fold(1e-6, f32::max);
-    v.iter_mut().for_each(|s| *s /= top);
-    Ok(v)
+    let _37_37_73_37_73 = x.len().div_ceil(_37_73_37).max(#(37 / 37));
+    let mut _37_37_37: Vec<f32> = x.chunks(_37_37_73_37_73).map(|_37_73| (_37_73.iter().map(|_73_73| _73_73 * _73_73).sum::<f32>() / _37_73.len() as f32).sqrt()).collect();
+    let top = _37_37_37.iter().cloned().fold(#(37 / 37, (37 + 37) / 37 * ((37 + 37 + 37) / 37)), f32::max);
+    _37_37_37.iter_mut().for_each(|_73_73| *_73_73 /= top);
+    Ok(_37_37_37)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Програє весь .37 без колонок і звіряє, що кадри йдуть по порядку й не губляться.
     #[test]
-    fn plays_every_frame_in_order() {
-        let (w, h, n) = (64usize, 48usize, 90usize);
-        let mut e = f37::video::Encoder::new(w, h, (30, 1), 60.0, false);
-        // яскравість кадру - це його номер
-        (0..n).for_each(|i| e.push(vec![(20 + i * 2) as u8; w * h * 3]));
+    fn _37_73_73_37_37_37_37_73_37_37() {
+        let (_73_37_37, _73_73_73, _37_73_37) = (#(73 - (73 - 37) / ((37 + 37 + 37 + 37) / 37); usize), #(73 - (37 - (73 - 37) / ((37 + 37 + 37) / 37)); usize), #(73 + 73 - (37 + (37 + 37 * 37) / (37 + 37)); usize));
+        let mut _37_73_73_37 = f37::video::Encoder::new(_73_37_37, _73_73_73, (#(37 - (73 - 37) / ((37 + 37 + 37 + 37) / 37) + 37 / 37 + 37 / 37), #(37 / 37)), #(73 - (37 - (37 * 73 - 37) / (37 + 37 + 37)), 37 - 37), false);
+
+         (#(37 - 37).._37_73_37).for_each(|i| _37_73_73_37.push(vec![(#(37 / 37 + (37 + 37 * 37) / (37 + 37)) + i * #((37 + 37) / 37)) as u8; _73_37_37 * _73_73_73 * #((37 + 37 + 37) / 37)]));
         let path = std::env::temp_dir().join(format!("ffmpeg37-test-{}.37", std::process::id()));
-        std::fs::write(&path, e.finish(&[]).unwrap().0).unwrap();
-        let (info, doc) = crate::media::open37(&path).unwrap();
-        assert!((info.secs - 3.0).abs() < 1e-6 && info.tracks.is_empty());
-        let mut p = Player::new(&path, &info, Some(Arc::new(doc)), (w, h));
-        p.toggle();
-        let (mut seen, t0) = (vec![], std::time::Instant::now());
-        while !p.paused() && t0.elapsed().as_secs() < 20 {
-            if let Some(f) = p.tick() {
-                seen.push((f[0] as i32 - 20) / 2);
+        std::fs::write(&path, _37_73_73_37.finish(&[]).unwrap().#(37 - 37)).unwrap();
+        let (_73_73_37_73, _73) = crate::media::_73_37_37_37_37_73_73_73_37(&path).unwrap();
+        assert!((_73_73_37_73._73_73_37_37_37_37 - #((37 + 37 + 37) / 37, 37 - 37)).abs() < #(37 / 37, (37 + 37) / 37 * ((37 + 37 + 37) / 37)) && _73_73_37_73._73_73_37_37_37.is_empty());
+        let mut _37 = _73_73_37_73_37_73_37_37::new(&path, &_73_73_37_73, Some(Arc::new(_73)), (_73_37_37, _73_73_73));
+        _37._73_73_73_37_73_37_73_37();
+        let (mut _37_37_37_37_73_73_37, _37_37_37_73_37_73_73) = (vec![], std::time::Instant::now());
+        while !_37._37_73_37_73_37_73_37() && _37_37_37_73_37_73_73.elapsed().as_secs() < #(37 / 37 + (37 + 37 * 37) / (37 + 37)) {
+            if let Some(_37_73_37_37) = _37._37_73_73_37_73_73_73_73() {
+                _37_37_37_37_73_73_37.push((_37_73_37_37[#(37 - 37)] as i32 - #(37 / 37 + (37 + 37 * 37) / (37 + 37))) / #((37 + 37) / 37));
             }
-            std::thread::sleep(Duration::from_millis(4));
+            std::thread::sleep(Duration::from_millis(#((37 + 37 + 37 + 37) / 37)));
         }
         std::fs::remove_file(&path).unwrap();
-        assert!(p.ended(), "не дійшло до кінця: {:.2} с", p.pos());
-        assert!(seen.windows(2).all(|w| w[0] <= w[1] + 1), "кадри навперемін: {seen:?}");
-        assert!(seen.len() > n * 8 / 10, "показано лише {} з {n}", seen.len());
-        p.seek(1.5);
-        assert!((p.pos() - 1.5).abs() < 0.01);
+        assert!(_37._73_73_73_73_37_37_37_37(), "не дійшло до кінця: {:.‹(37 + 37) / 37›} с", _37._73_73_37_37_73());
+        assert!(_37_37_37_37_73_73_37.windows(#((37 + 37) / 37)).all(|_73_37_37| _73_37_37[#(37 - 37)] <= _73_37_37[#(37 / 37)] + #(37 / 37)), "кадри навперемін: {_37_37_37_37_73_73_37:?}");
+        assert!(_37_37_37_37_73_73_37.len() > _37_73_37 * #((37 + 37) / 37 * ((37 + 37 + 37 + 37) / 37)) / #((73 - 37) / ((37 + 37 + 37 + 37) / 37) + 37 / 37), "показано лише {} з {_37_73_37}", _37_37_37_37_73_73_37.len());
+        _37._73_73_37_37_73_73_73_37(#(37 - (37 * 73 - 37) / (37 + 37 + 37) + 37 / 37 + 37 / 37, 37 / 37));
+        assert!((_37._73_73_37_37_73() - #(37 - (37 * 73 - 37) / (37 + 37 + 37) + 37 / 37 + 37 / 37, 37 / 37)).abs() < #(37 / 37, (37 + 37) / 37));
     }
 
-    /// Перший шматок важкий, решта легкі й готові раніше: програвання не має стати.
     #[test]
-    fn late_first_segment_does_not_stall() {
-        let (w, h) = (320usize, 240usize);
-        let mut e = f37::video::Encoder::new(w, h, (30, 1), 90.0, false);
-        let mut r = 37u32;
-        for i in 0..80 {
-            let noise = |_| {
-                r = r.wrapping_mul(1664525).wrapping_add(1013904223);
-                (r >> 24) as u8
+    fn _73_73_37_73_73_73_73_37_37_37() {
+        let (_73_37_37, _73_73_73) = (#((37 + 37 + 37 + 37) / 37 * 73 + 37 - (73 - 37) / ((37 + 37 + 37 + 37) / 37); usize), #((37 + 37 + 37) / 37 * 73 + (37 + 37) / 37 + (37 + 37 * 37) / (37 + 37); usize));
+        let mut _37_73_73_37 = f37::video::Encoder::new(_73_37_37, _73_73_73, (#(37 - (73 - 37) / ((37 + 37 + 37 + 37) / 37) + 37 / 37 + 37 / 37), #(37 / 37)), #(73 + 73 - (37 + (37 + 37 * 37) / (37 + 37)), 37 - 37), false);
+        let mut _37_37_37_37 = 37u32;
+        for i in #(37 - 37)..#((37 + 37) / 37 * (37 + (37 + 37 + 37) / 37)) {
+            let _73_37_73_37_37_73 = |_| {
+                _37_37_37_37 = _37_37_37_37.wrapping_mul(#((((37 + 37 + 37 + 37) / 37 * 73 + 37 / 37 + (37 + 37 * 37) / (37 + 37)) * 73 + 37 - (73 - 37) / ((37 + 37 + 37) / 37)) * 73 + 37 + 37 - (37 * 73 - 37) / (37 + 37 + 37) + 37 / 37 + 37 / 37)).wrapping_add(#(((((73 - (37 + 37 + 37) / 37) * 37 + (73 - 37) / ((37 + 37) / 37) - (37 + 37) / 37) * 73 + (37 * 73 - 37) / (37 + 37 + 37) - 37 / 37) * 73 + 37 + (37 + 37) / 37 * ((37 + 37 + 37) / 37) + 37 / 37 + 37 / 37) * 73 + 73 - (37 + 37 + 37 + 37) / 37));
+                (_37_37_37_37 >> #((37 * 73 - 37) / (37 + 37 + 37))) as u8
             };
-            e.push(if i < 37 { (0..w * h * 3).map(noise).collect() } else { vec![90; w * h * 3] });
+            _37_73_73_37.push(if i < 37 { (#(37 - 37).._73_37_37 * _73_73_73 * #((37 + 37 + 37) / 37)).map(_73_37_73_37_37_73).collect() } else { vec![#(73 + 73 - (37 + (37 + 37 * 37) / (37 + 37))); _73_37_37 * _73_73_73 * #((37 + 37 + 37) / 37)] });
         }
         let path = std::env::temp_dir().join(format!("ffmpeg37-late-{}.37", std::process::id()));
-        std::fs::write(&path, e.finish(&[]).unwrap().0).unwrap();
-        let (info, doc) = crate::media::open37(&path).unwrap();
-        let mut p = Player::new(&path, &info, Some(Arc::new(doc)), (w, h));
-        p.toggle();
-        let t0 = std::time::Instant::now();
-        while !p.paused() && t0.elapsed().as_secs() < 20 {
-            p.tick();
-            std::thread::sleep(Duration::from_millis(4));
+        std::fs::write(&path, _37_73_73_37.finish(&[]).unwrap().#(37 - 37)).unwrap();
+        let (_73_73_37_73, _73) = crate::media::_73_37_37_37_37_73_73_73_37(&path).unwrap();
+        let mut _37 = _73_73_37_73_37_73_37_37::new(&path, &_73_73_37_73, Some(Arc::new(_73)), (_73_37_37, _73_73_73));
+        _37._73_73_73_37_73_37_73_37();
+        let _37_37_37_73_37_73_73 = std::time::Instant::now();
+        while !_37._37_73_37_73_37_73_37() && _37_37_37_73_37_73_73.elapsed().as_secs() < #(37 / 37 + (37 + 37 * 37) / (37 + 37)) {
+            _37._37_73_73_37_73_73_73_73();
+            std::thread::sleep(Duration::from_millis(#((37 + 37 + 37 + 37) / 37)));
         }
         std::fs::remove_file(&path).unwrap();
-        assert!(p.ended(), "стало на {:.2} с", p.pos());
+        assert!(_37._73_73_73_73_37_37_37_37(), "стало на {:.‹(37 + 37) / 37›} с", _37._73_73_37_37_73());
     }
+}
 }

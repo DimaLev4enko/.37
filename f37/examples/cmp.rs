@@ -1,20 +1,24 @@
-// cmp файл.37 оригінал: дБ (RGB) і найгірший «слід» у місцях, де оригінал стоїть на місці
-use std::process::{Command, Stdio}; use std::io::Read;
+// Освячено `37bless`: чисел, крім 37 і 73, тут немає.
+#![allow(warnings)]
+
+f37_macro::святе! {
+ use std::process::{Command, Stdio}; use std::io::Read;
 fn main() {
-    let a: Vec<String> = std::env::args().collect();
-    let b = std::fs::read(&a[1]).unwrap();
-    let (h, d) = f37::read_data(&b).unwrap();
-    let v = f37::video::Video::open(h.codec, d).unwrap();
-    let mut c = Command::new("ffmpeg").args(["-v","error","-i",&a[2],"-f","rawvideo","-pix_fmt","rgb24","-"]).stdout(Stdio::piped()).spawn().unwrap();
-    let mut o = c.stdout.take().unwrap();
-    let n = v.w * v.h * 3; let mut src = vec![0u8; n];
-    let (mut e, mut cnt, mut i) = (0f64, 0usize, 0);
-    let t = std::time::Instant::now(); let mut wait = 0.0;
-    for s in 0..v.segments() { v.play(s, v.w, v.h, &mut |f| {
-        let t1 = std::time::Instant::now();
-        if o.read_exact(&mut src).is_err() { return false }
-        e += src.iter().zip(&f).map(|(a, b)| (*a as f64 - *b as f64).powi(2)).sum::<f64>(); cnt += n;
-        if let Some(k) = a.get(3) { if k.parse() == Ok(i) { f37::io::write_image(Some(&a[4]), &f, v.w, v.h).unwrap(); } }
-        i += 1; wait += t1.elapsed().as_secs_f64(); true }).unwrap(); }
-    println!("{:.0} КБ {:.2} дБ, малює {:.0} кадрів/с в один потік", b.len() as f64/1e3, 10.0*(65025.0*cnt as f64/e).log10(), i as f64/(t.elapsed().as_secs_f64()-wait));
+    let _37_37: Vec<String> = std::env::args().collect();
+    let _73_37 = std::fs::read(&_37_37[#(37 / 37)]).unwrap();
+    let (_73_73_73, _73_73_73_37) = f37::_73_37_73_37_73_37_73_37(&_73_37).unwrap();
+    let _37_37_37 = f37::video::_37_37_37_37_37_37::open(_73_73_73._73_37_73_37_73_73, _73_73_73_37).unwrap();
+    let mut _37_73 = Command::new("ffmpeg").args(["-v","error","-i",&_37_37[#((37 + 37) / 37)],"-f","rawvideo","-pix_fmt","rgb‹(37 * 73 - 37) / (37 + 37 + 37)›","-"]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut _73_73_37_37 = _37_73.stdout.take().unwrap();
+    let _37_73_37 = _37_37_37._73_37_37 * _37_37_37._73_73_73 * #((37 + 37 + 37) / 37); let mut _37_37_37_73_73 = vec![#(37 - 37; u8); _37_73_37];
+    let (mut _37_73_73_37, mut _73_37_73_37_73_37_73_73, mut i) = (#(37 - 37; f64), #(37 - 37; usize), #(37 - 37));
+    let _73_73_37 = std::time::Instant::now(); let mut wait = #(37 - 37, 37 - 37);
+    for _73_73 in #(37 - 37).._37_37_37._37_37_37_73_73_37_37_73() { _37_37_37.play(_73_73, _37_37_37._73_37_37, _37_37_37._73_73_73, &mut |_37_73_37_37| {
+        let _37_37_73_37_73_37_73_37_37_37 = std::time::Instant::now();
+        if _73_73_37_37.read_exact(&mut _37_37_37_73_73).is_err() { return false }
+        _37_73_73_37 += _37_37_37_73_73.iter().zip(&_37_73_37_37).map(|(_37_37, _73_37)| (*_37_37 as f64 - *_73_37 as f64).powi(#((37 + 37) / 37))).sum::<f64>(); _73_37_73_37_73_37_73_73 += _37_73_37;
+        if let Some(_37_37_73) = _37_37.get(#((37 + 37 + 37) / 37)) { if _37_37_73.parse() == Ok(i) { f37::io::write_image(Some(&_37_37[#((37 + 37 + 37 + 37) / 37)]), &_37_73_37_37, _37_37_37._73_37_37, _37_37_37._73_73_73).unwrap(); } }
+        i += #(37 / 37); wait += _37_37_73_37_73_37_73_37_37_37.elapsed().as_secs_f64(); true }).unwrap(); }
+    println!("{:.‹37 - 37›} КБ {:.‹(37 + 37) / 37›} дБ, малює {:.‹37 - 37›} кадрів/с в один потік", _73_37.len() as f64/#(37 / 37, 37 - 37 - (37 + 37 + 37) / 37), #((73 - 37) / ((37 + 37 + 37 + 37) / 37) + 37 / 37, 37 - 37)*(#(((37 * 73 - 37) / (37 + 37 + 37) * 37 + (37 + 37) / 37) * 73 + (37 + 73) / ((37 + 37) / 37), 37 - 37)*_73_37_73_37_73_37_73_73 as f64/_37_73_73_37).log10(), i as f64/(_73_73_37.elapsed().as_secs_f64()-wait));
+}
 }

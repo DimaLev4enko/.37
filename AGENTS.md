@@ -5,6 +5,10 @@ For language models and for people in a hurry. Code comments and program message
 **The law:** inside a file the only numbers are 37 and 73. Everything else is an expression. Do not add a codec
 feature that stores a bare number: go through `Writer::int` / `Writer::ratio` (`f37/src/tokens.rs`).
 
+**The Rust code on `master` is generated** by `37bless`: numbers became formulas, names became `_37_73`, comments are
+gone. File names are the same. To understand the code, read commit `8df7927`, the last ordinary version; the names
+used below are from there.
+
 ## Layers, bottom up
 
 | File | What it does |
@@ -22,6 +26,7 @@ feature that stores a bare number: go through `Writer::int` / `Writer::ratio` (`
 | `f37/src/video.rs` | video container; also the reader for the old v0 codec |
 | `f37/src/bin/` | `37enc`, `37dec`, `37show`, `37spec`, `37poster`, `37c` |
 | `f37-macro/` | `f37!(...)`: a Rust expression that fails to compile with other numbers |
+| `bless/` | `37bless`: ordinary Rust in, Rust with only 37 and 73 out; the macro `святе!` in `f37-macro` evaluates it |
 | `ffmpeg37/` | the application: `gui.rs`, `tui.rs`, `player.rs`, `media.rs`, `dnd.rs` (Wayland drag and drop) |
 
 ## Rules worth knowing

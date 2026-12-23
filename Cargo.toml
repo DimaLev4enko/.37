@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["f37", "f37-macro", "ffmpeg37"]
+members = ["f37", "f37-macro", "ffmpeg37", "bless"]
 
 [workspace.package]
 license = "GPL-3.0-only"
