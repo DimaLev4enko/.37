@@ -454,7 +454,7 @@ impl Shape {
         let i = my * self.mw + mx;
         let left = if mx > 0 { self.dir[i - 1] } else { 0 };
         let up = if my > 0 { self.dir[i - self.mw] } else { left };
-        [3.5, 1.3, 0.1][(left == dir) as usize + (up == dir) as usize]
+        [5.0, 2.0, 0.1][(left == dir) as usize + (up == dir) as usize]
     }
     fn set(&mut self, mx: usize, my: usize, mv: Option<Move>) {
         self.dir[my * self.mw + mx] = mv.map_or(1, |m| m.dir);
@@ -1149,6 +1149,8 @@ struct Turn {
 const JUMP: usize = 8;
 /// Крок у 37-х частках: на кадр, від якого залежить менше інших, точність марнувати не варто.
 const CASCADE: [i32; 4] = [37, 50, 62, 76];
+/// Те саме для короткого хвоста шматка: там економія не встигає окупитись.
+const SHORT: [i32; 2] = [44, 50];
 
 /// Черга: спершу кадр через `jump`, потім посередині між готовими, і так до сусідніх.
 fn queue(n: usize) -> Vec<Turn> {
@@ -1167,7 +1169,7 @@ fn queue(n: usize) -> Vec<Turn> {
         let b = (a + JUMP).min(n - 1);
         let wave = v.iter().map(|x| x.wave).max().unwrap() + 1;
         v.push(Turn { t: b, past: a, next: None, wave, q: CASCADE[0] });
-        between(&mut v, a, b, wave + 1, &CASCADE[1..]);
+        between(&mut v, a, b, wave + 1, if b - a > JUMP / 2 { &CASCADE[1..] } else { &SHORT });
         a = b;
     }
     v
