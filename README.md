@@ -69,21 +69,23 @@ ffmpeg37 -i clip.mp4 -q 50 clip.37
 
 ## How good is it, honestly
 
-Video size against x264 `veryslow` at equal PSNR (BD-rate over RGB, minus means `.37` is smaller, plus means it is larger):
+Video size at equal PSNR (BD-rate over RGB, minus means `.37` is smaller, plus means it is larger):
 
-| x264 settings | waves | build | text | photo | foreman | film | 1080p film | mean |
-|---|---|---|---|---|---|---|---|---|
-| `--tune psnr` | -14% | +19% | -22% | +21% | +19% | +21% | -1% | **+6%** |
-| default | -11% | -2% | -20% | +5% | -4% | -14% | -27% | **-10%** |
+| Opponent | clips | mean | best | worst |
+|---|---|---|---|---|
+| x264 `veryslow --tune psnr` | 13 short | **-25%** | -40% | -11% |
+| x264 `veryslow --tune psnr` | 4 scenes, 146-219 frames | **-39%** | -55% | -21% |
+| x265 `veryslow --tune psnr` | 13 | **+3%** | -15% | +23% |
+| SVT-AV1 preset 3 | 13 | **+23%** | +5% | +60% |
 
-The `--tune psnr` row is the fair fight, because default x264 optimises for the eye and loses to itself on PSNR.
-**In that fight `.37` loses by 6% on average.** More salt: seven clips, 24 frames each (4 for 1080p), partly the same clips the codec was tuned on. The first three clips are drawn graphics, which suit this
-format.
+So `.37` beats H.264, almost ties with H.265 and **loses to AV1**. More salt: mostly 480p, clips of 4 to 73 frames in the
+13-clip rows, and the codec was tuned on some of the same clips. Both sides go through the same colour conversion, and
+film grain is off while measuring.
 
 - **Photos** beat JPEG only at very low quality. In the middle JPEG wins, and on screenshots it wins by a lot.
 - **Voices** can sound robotic: that is what sines and noise do.
-- **Encoding 1080p** runs at about 8 frames per second on a Ryzen 5 2600X.
-- **No stability promise.** Files made today may not open in a later version.
+- **Encoding 1080p** is slow: under 3 frames per second on a Ryzen 5 2600X.
+- **No stability promise.** Video files made before the morning of 23 December 2026 already do not open.
 
 ## The source code obeys the law too
 
@@ -100,8 +102,9 @@ computes the formulas at compile time, so nothing is lost: in our comparison the
 as the ordinary ones, byte for byte. What stays sinful: names that belong to Rust and to libraries (`u8`, `f32`,
 `log10`), version numbers in `Cargo.toml` and other non-Rust files.
 
-The last version written for human eyes is commit
-[`8df7927`](https://github.com/DimaLev4enko/format37/tree/8df7927). Read that one if you want to understand the codec.
+The last version published for human eyes is commit
+[`8df7927`](https://github.com/DimaLev4enko/format37/tree/8df7927). Start there if you want to understand the codec: the
+video part has changed since, and [`docs/DECISIONS.md`](docs/DECISIONS.md) says how.
 
 ## Find your way around
 

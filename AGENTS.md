@@ -6,8 +6,8 @@ For language models and for people in a hurry. Code comments and program message
 feature that stores a bare number: go through `Writer::int` / `Writer::ratio` (`f37/src/tokens.rs`).
 
 **The Rust code on `master` is generated** by `37bless`: numbers became formulas, names became `_37_73`, comments are
-gone. File names are the same. To understand the code, read commit `8df7927`, the last ordinary version; the names
-used below are from there.
+gone. File names are the same. Commit `8df7927` is the last ordinary version published; the names used below are from
+there. Its video codec is v1: `sieve.rs`, `grain.rs` and most of what `docs/DECISIONS.md` calls v2 came later.
 
 ## Layers, bottom up
 
@@ -21,7 +21,9 @@ used below are from there.
 | `f37/src/pack.rs` | lossless compressor for tokens: dictionary + context mixing + arithmetic coding |
 | `f37/src/audio/` | sound: sines + noise, tracks, channels |
 | `f37/src/image/` | photo: cosines across the whole picture |
-| `f37/src/flow.rs` | video codec v1: motion, transforms, quantisation, both writer and reader |
+| `f37/src/flow.rs` | video codec v2: frame order, motion, transforms, quantisation, both writer and reader |
+| `f37/src/sieve.rs` | the last filter over a finished frame, its coefficients are stored in the file (like ALF in VVC) |
+| `f37/src/grain.rs` | film grain: only its strength is stored, the player makes new noise |
 | `f37/src/flowpack.rs` | compressor for the lists that `flow.rs` produces; knows what each number means |
 | `f37/src/video.rs` | video container; also the reader for the old v0 codec |
 | `f37/src/bin/` | `37enc`, `37dec`, `37show`, `37spec`, `37poster`, `37c` |
@@ -36,6 +38,7 @@ used below are from there.
 - If you change the lists in `flow.rs`, change `flowpack.rs` too. Otherwise segments silently fall back to the
   generic `pack` (larger, still correct).
 - Damaged files must give an error or a wrong picture, never a panic.
+- Grain is added after decoding and never touches reference frames. Turn it off when you measure PSNR.
 - `pack` output without the grid bit is already in released files: keep reading it.
 - ffmpeg37 converts only *to* `.37`. This is a decision, not a missing feature.
 - Record decisions and measurements in `docs/DECISIONS.md`.
