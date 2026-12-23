@@ -6,6 +6,7 @@ pub mod consts;
 pub mod eval;
 pub mod expr;
 pub mod flow;
+mod flowpack;
 pub mod fonts;
 pub mod header;
 pub mod image;

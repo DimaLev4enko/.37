@@ -28,21 +28,21 @@ use std::sync::OnceLock;
 pub const LONG: usize = 73;
 const MB: usize = 16;
 /// Скільки списків у кадрі.
-const LISTS: usize = 9;
+const LISTS: usize = crate::flowpack::LISTS;
 
 type Mv = (i32, i32);
 
 /// Рух клаптика: звідки взято і куди їдуть четвертинки, окремо для кожного опорного кадру.
 /// Рух, якого нема у файлі, береться пропорційно другому, тож заповнені завжди обидва.
 #[derive(Clone, Copy, PartialEq)]
-struct Move {
+pub(crate) struct Move {
     /// 0 - середнє двох опорних, 1 - перший, 2 - другий.
-    dir: u8,
-    mv: [[Mv; 4]; 2],
+    pub dir: u8,
+    pub mv: [[Mv; 4]; 2],
 }
 
 impl Move {
-    fn uses(&self, l: usize) -> bool {
+    pub fn uses(&self, l: usize) -> bool {
         self.dir == 0 || self.dir as usize == l + 1
     }
 }
@@ -63,15 +63,20 @@ impl Refs<'_> {
     }
     /// Дописує рух, якого нема у файлі.
     fn fill(&self, m: &mut Move) {
-        if m.dir > 0 {
-            let l = m.dir as usize - 1;
-            m.mv[1 - l] = m.mv[l].map(|v| self.scale(v, 1 - l));
-        }
+        fill(m, self.dist);
     }
 }
 
 /// Рух за `a` кадрів -> рух за `b` кадрів.
-fn stretch(m: Mv, a: i32, b: i32) -> Mv {
+pub(crate) fn fill(m: &mut Move, dist: [i32; 2]) {
+    if m.dir > 0 {
+        let l = m.dir as usize - 1;
+        m.mv[1 - l] = m.mv[l].map(|v| stretch(v, dist[l], dist[1 - l]));
+    }
+}
+
+/// Рух за `a` кадрів -> за `b` кадрів.
+pub(crate) fn stretch(m: Mv, a: i32, b: i32) -> Mv {
     let (a, b) = if a < 0 { (-a, -b) } else { (a.max(1), b) };
     let f = |v: i32| (2 * v * b + a).div_euclid(2 * a).clamp(-1 << 20, 1 << 20);
     (f(m.0), f(m.1))
@@ -191,7 +196,7 @@ struct Axis {
 /// Осі: 0 - косинуси на весь клаптик, 1 - дві половинки зі своїми косинусами (хвилі через одну).
 const AXES: usize = 2;
 /// Ядра: вісь для x і вісь для y, тобто 8×8, чотири 4×4, 4×8 і 8×4. Для 16×16 запис бере лише нульове.
-const CORES: [(usize, usize); 4] = [(0, 0), (1, 1), (1, 0), (0, 1)];
+pub(crate) const CORES: [(usize, usize); 4] = [(0, 0), (1, 1), (1, 0), (0, 1)];
 
 fn axis(b: usize, kind: usize) -> &'static Axis {
     static W: [OnceLock<Axis>; 2 * AXES] = [const { OnceLock::new() }; 2 * AXES];
@@ -212,7 +217,7 @@ fn axis(b: usize, kind: usize) -> &'static Axis {
 }
 
 /// Порядок частот: навскіс, змійкою, від найповільніших.
-fn order(b: usize) -> &'static [usize] {
+pub(crate) fn order(b: usize) -> &'static [usize] {
     static W: [OnceLock<Vec<usize>>; 2] = [const { OnceLock::new() }; 2];
     W[(b == 16) as usize].get_or_init(|| {
         let mut scan: Vec<usize> = (0..b * b).collect();
@@ -429,28 +434,30 @@ fn guess(p: &Plane, x: usize, y: usize, b: usize, kind: usize, wide: bool, out: 
 
 // ---------- стан кадру, спільний для запису і читання ----------
 
-struct Shape {
+pub(crate) struct Shape {
     /// Клаптиків у рядку і рядків.
-    mw: usize,
-    mh: usize,
+    pub mw: usize,
+    pub mh: usize,
     /// Рух кожної четвертинки; None - намальована заново.
-    mv: Vec<Option<[Mv; 2]>>,
+    pub mv: Vec<Option<[Mv; 2]>>,
     /// Звідки взято клаптик, див. `Move::dir`.
-    dir: Vec<u8>,
+    pub dir: Vec<u8>,
     /// Типи клаптиків цього кадру.
     kind: Vec<u8>,
 }
 
 impl Shape {
     fn new(p: &Picture) -> Shape {
-        let (mw, mh) = (p.0[0].w / MB, p.0[0].h / MB);
+        Shape::sized(p.0[0].w / MB, p.0[0].h / MB)
+    }
+    pub fn sized(mw: usize, mh: usize) -> Shape {
         Shape { mw, mh, mv: vec![None; mw * mh * 4], dir: vec![1; mw * mh], kind: vec![0; mw * mh] }
     }
-    fn at(&self, x: i32, y: i32) -> Option<[Mv; 2]> {
+    pub fn at(&self, x: i32, y: i32) -> Option<[Mv; 2]> {
         if x < 0 || y < 0 || x >= 2 * self.mw as i32 { None } else { self.mv[y as usize * 2 * self.mw + x as usize] }
     }
     /// Очікуваний рух: середній із трьох сусідів. (x, y) - у четвертинках.
-    fn expect(&self, x: usize, y: usize, b: usize) -> [Mv; 2] {
+    pub fn expect(&self, x: usize, y: usize, b: usize) -> [Mv; 2] {
         let (x, y) = (x as i32, y as i32);
         let n = [self.at(x - 1, y), self.at(x, y - 1), self.at(x + b as i32, y - 1).or(self.at(x - 1, y - 1))];
         let known: Vec<[Mv; 2]> = n.iter().flatten().copied().collect();
@@ -471,7 +478,7 @@ impl Shape {
         let up = if my > 0 { self.dir[i - self.mw] } else { left };
         [5.0, 2.0, 0.1][(left == dir) as usize + (up == dir) as usize]
     }
-    fn set(&mut self, mx: usize, my: usize, mv: Option<Move>) {
+    pub fn set(&mut self, mx: usize, my: usize, mv: Option<Move>) {
         self.dir[my * self.mw + mx] = mv.map_or(1, |m| m.dir);
         for k in 0..4 {
             self.mv[(my * 2 + k / 2) * 2 * self.mw + mx * 2 + k % 2] = mv.map(|m| [m.mv[0][k], m.mv[1][k]]);
@@ -549,12 +556,34 @@ fn refs(ready: &[Option<Picture>], t: usize) -> Refs<'_> {
     Refs { pic: [a.0, c.0], dist: [a.1, c.1], two: b.is_some() }
 }
 
+/// Кожен кадр у черзі рівно раз, перший - нульовий.
+fn fair(order: &[(usize, i32)], n: usize) -> bool {
+    let mut seen = vec![false; n];
+    let once = order.iter().all(|&(t, q)| t < n && (1..=3700).contains(&q) && !std::mem::replace(&mut seen[t], true));
+    once && order.len() == n && order[0].0 == 0
+}
+
 fn bad<T>(s: &str) -> Result<T, EvalError> {
     Err(EvalError(s.into()))
 }
 
 impl Segment {
     pub fn read(part: &[u8]) -> Result<Segment, EvalError> {
+        if let Some(c) = pack::unpack_clip(part) {
+            let delta = crate::tokens::eval_item(&c.delta)?;
+            let n = c.frames.len();
+            if !(1..=LONG as i64).contains(&c.n) || n != c.n as usize || !(1e-3..1e3).contains(&delta) {
+                return bad("шматок відео не за правилами");
+            }
+            let order: Vec<_> = c.order.iter().map(|&(t, q)| (t as usize, q as i32)).collect();
+            if !fair(&order, n) {
+                return bad("дивна черга кадрів");
+            }
+            return Ok(Segment { n, delta, order, frames: c.frames });
+        }
+        if part.first().is_some_and(|b| b & 2 != 0) {
+            return bad("шматок зіпсований");
+        }
         let mut c = Cursor::new(part)?;
         let c = &mut c;
         c.expect(Word::Open)?;
@@ -568,9 +597,7 @@ impl Segment {
             order.push((c.int(0.0, n as f64 - 1.0)? as usize, c.int(1.0, 3700.0)? as i32));
             Ok(())
         })?;
-        let mut seen = vec![false; n];
-        let fresh = order.iter().all(|&(t, _)| !std::mem::replace(&mut seen[t], true));
-        if order.len() != n || order[0].0 != 0 || !fresh {
+        if !fair(&order, n) {
             return bad("дивна черга кадрів");
         }
         let mut frames = Vec::with_capacity(n);
