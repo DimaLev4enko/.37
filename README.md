@@ -83,6 +83,8 @@ So `.37` beats H.264, almost ties with H.265 and **loses to AV1**. More salt: mo
 film grain is off while measuring.
 
 - **Photos** beat JPEG only at very low quality. In the middle JPEG wins, and on screenshots it wins by a lot.
+  The optional `--patches` mode stores a photo like a video frame instead of waves over the whole picture: about 66%
+  smaller than JPEG at equal PSNR, on only 3 test pictures.
 - **Voices** can sound robotic: that is what sines and noise do.
 - **Encoding 1080p** is slow: under 3 frames per second on a Ryzen 5 2600X.
 - **No stability promise.** Video files made before the morning of 23 December 2026 already do not open.
