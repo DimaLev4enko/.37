@@ -2,5 +2,9 @@
 resolver = "2"
 members = ["f37", "f37-macro", "ffmpeg37"]
 
+[workspace.package]
+license = "GPL-3.0-only"
+repository = "https://github.com/DimaLev4enko/format37"
+
 [profile.release]
 debug = false

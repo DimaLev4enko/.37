@@ -5,3 +5,6 @@ target/
 .env
 demo/
 /result
+!examples/*.37
+!f37/tests/*.37
+!docs/*.png

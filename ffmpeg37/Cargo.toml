@@ -2,6 +2,8 @@
 name = "ffmpeg37"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
+repository.workspace = true
 description = "Відкриває відео, фото й звук і перетворює їх у .37 (назад не можна: .37 ідеальний)"
 
 [dependencies]

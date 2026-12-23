@@ -2,7 +2,9 @@
 name = "f37"
 version = "0.1.0"
 edition = "2024"
-description = "Формат .37: медиа, де в формулах лише 37 і 73"
+license.workspace = true
+repository.workspace = true
+description = "Формат .37: медіа, де в формулах лише 37 і 73"
 
 [dependencies]
 crc32fast = "1"
