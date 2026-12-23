@@ -14,6 +14,7 @@ pub mod io;
 pub mod pack;
 pub mod parse;
 pub mod refs;
+pub mod sins;
 pub mod tokens;
 pub mod typeset;
 pub mod video;

@@ -36,3 +36,7 @@ path = "src/bin/spec.rs"
 [[bin]]
 name = "37poster"
 path = "src/bin/poster.rs"
+
+[[bin]]
+name = "37c"
+path = "src/bin/compile.rs"
