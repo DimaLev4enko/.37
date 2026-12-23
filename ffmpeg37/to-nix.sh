@@ -15,5 +15,5 @@ max-jobs = 1"
 P=$(cat "$T/out/path")
 # Решта залежностей - ті самі, що вже стоять на ноуті; чого бракує, візьме з кешу nixpkgs.
 ssh "$1" 'nix-store --import' < "$T/out/pkg"
-ssh "$1" "nix profile remove format37 2>/dev/null; nix profile install '$P'"
+ssh "$1" "nix profile remove format37 ffmpeg37 2>/dev/null; nix profile add '$P'"
 echo "На ноуті: $P"
