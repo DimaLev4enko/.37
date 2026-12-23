@@ -265,11 +265,20 @@ pub fn unpack_words(mut b: &[u8]) -> Option<Vec<(Vec<Word>, Vec<Vec<u8>>)>> {
     blocks
         .into_par_iter()
         .map(|(tokens, bits, grid)| {
-            let (w, d) = if grid { clip_words(&flowpack::decode(bits)?) } else { decode(bits, usize::MAX)? };
+            let (w, d) = if grid { clip_words(&flowpack::decode(bits, tokens)?) } else { decode(bits, usize::MAX)? };
             let len = |w: &Word| if let Word::Item(i) = w { d[*i as usize].len() } else { 1 };
             (w.iter().map(len).sum::<usize>() == tokens).then_some((w, d))
         })
         .collect()
+}
+
+/// Шматок відео від `pack_grid` одразу числами, без токенів. None - це звичайні блоки або дані зіпсовані.
+pub fn unpack_clip(b: &[u8]) -> Option<Clip> {
+    let word = |i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?) as usize);
+    if b.first()? & 2 == 0 || word(5)? != b.len() - HEAD {
+        return None;
+    }
+    flowpack::decode(&b[HEAD..], word(1)?)
 }
 
 /// Вираз на місці `at` серед перших слів частини; далі нічого не розпаковується.
@@ -279,7 +288,7 @@ pub fn first_item(b: &[u8], at: usize) -> Option<Vec<u8>> {
     let (w, d) = match (b[0] & 2 != 0, at) {
         // Кількість кадрів видно без розпаковування.
         (true, 1) => return Some(clip_words(&Clip { n: flowpack::peek(bits)?, delta: vec![], frames: vec![] }).1.pop()?),
-        (true, _) => clip_words(&flowpack::decode(bits)?),
+        (true, _) => clip_words(&flowpack::decode(bits, u32::from_le_bytes(b.get(1..5)?.try_into().ok()?) as usize)?),
         _ => decode(bits, at + 1)?,
     };
     if let Word::Item(i) = w.get(at)? { d.get(*i as usize).cloned() } else { None }
@@ -735,8 +744,8 @@ mod tests {
         for i in (0..p.len()).step_by(p.len() / 150 + 1) {
             let mut q = p.clone();
             q[i] ^= 0x55;
-            let _ = unpack(&q);
-            let _ = unpack(&p[..i]);
+            let _ = unpack_clip(&q);
+            assert!(unpack_clip(&p[..i]).is_none());
         }
     }
 

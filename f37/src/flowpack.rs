@@ -217,6 +217,8 @@ impl<const N: usize, const R: usize> Net<N, R> {
 const FEAT: usize = 6;
 /// Далі рух не буває.
 const FAR: i32 = 1 << 21;
+/// Більших чисел у списках нема; вираз для випадкового великого числа шукався б довго.
+const BIG: i32 = 1 << 16;
 
 /// Клітинка 8×8 точок одного шару: середні величини хвиль по частотах, учетверо збільшені.
 #[derive(Clone, Copy)]
@@ -235,6 +237,8 @@ struct Layer {
 }
 
 pub struct Model {
+    /// Скільки ще чисел може бути: зіпсований файл не має розгорнутись у гігабайти.
+    left: usize,
     kinds: Net<8, 4096>,
     moves: Net<12, 4096>,
     guess: Net<8, 1024>,
@@ -281,6 +285,7 @@ impl Model {
     pub fn new(mw: usize, mh: usize) -> Model {
         let layer = |w: usize, h: usize| Layer { w, now: vec![EMPTY; w * h], old: vec![EMPTY; w * h] };
         Model {
+            left: usize::MAX,
             kinds: Net::new(255),
             moves: Net::new(255),
             guess: Net::new(255),
@@ -315,7 +320,7 @@ impl Model {
             (0..4).for_each(|k| out[k].push(vec![]));
             let mut col = [0usize; 4];
             for mx in 0..self.mw {
-                if c.broken() {
+                if c.broken() || self.left == 0 {
                     return None;
                 }
                 let mut get = |k: usize| {
@@ -343,12 +348,14 @@ impl Model {
                     out[3][my].push(v[1]);
                 }
                 self.mv[my * self.mw + mx] = big;
+                self.left = self.left.saturating_sub(1);
                 let (n, b, color) = layout(t);
                 for i in 0..n + 2 * color as usize {
                     let (pl, b, x, y) = if i < n { (0, b, mx * 2 + i % 2, my * 2 + i / 2) } else { (i - n + 1, 8, mx, my) };
                     let s = src.map(|s| &s[4 + pl][at[pl]][..]).unwrap_or(&[]);
                     at[pl] += 1;
                     let v = self.waves(c, pl, b, x, y, t, s);
+                    self.left = self.left.saturating_sub(v.len());
                     out[4 + pl].push(v);
                 }
             }
@@ -748,7 +755,7 @@ pub struct Clip {
 }
 
 /// Чисел на одну смугу рядків: смуги рахуються паралельно.
-const STRIP: usize = 1 << 18;
+const STRIP: usize = 1 << 17;
 /// Більше клаптиків у кадрі не буває.
 const MOST: usize = 1 << 18;
 
@@ -790,7 +797,7 @@ fn strips(f: &Lists, mw: usize, cuts: &[usize]) -> Option<Vec<Lists>> {
                 s[0].push(row.clone());
                 for k in 0..3 {
                     let r = f[k + 1].get(my).filter(|r| r.len() == need[k])?;
-                    let fits = |v: &i32| if k == 0 { (0..8).contains(v) } else { v.abs() < 1 << 20 };
+                    let fits = |v: &i32| if k == 0 { (0..8).contains(v) } else { v.abs() < BIG };
                     if !r.iter().all(fits) {
                         return None;
                     }
@@ -807,7 +814,7 @@ fn strips(f: &Lists, mw: usize, cuts: &[usize]) -> Option<Vec<Lists>> {
                     }
                 }
             }
-            let good = |l: &Vec<i32>| l.last() != Some(&0) && l.iter().all(|v| v.abs() < 1 << 20);
+            let good = |l: &Vec<i32>| l.last() != Some(&0) && l.iter().all(|v| v.abs() < BIG);
             (s[4..].iter().flatten().all(good) && s[5..].iter().flatten().all(|l| l.len() <= 64)).then_some(s)
         })
         .collect::<Option<Vec<_>>>()?;
@@ -851,18 +858,18 @@ pub fn peek(mut b: &[u8]) -> Option<i64> {
     take(&mut b).map(|v| v as i64)
 }
 
-/// None - дані зіпсовані.
-pub fn decode(mut b: &[u8]) -> Option<Clip> {
+/// None - дані зіпсовані. `tokens` - скільки токенів обіцяно, чисел більше не буває.
+pub fn decode(mut b: &[u8], tokens: usize) -> Option<Clip> {
     let b = &mut b;
     let mut head = [0; 6];
     for v in &mut head {
         *v = take(b)?;
     }
     let [n, frames, mw, mh, parts, delta] = head;
-    if mw == 0 || mh == 0 || mw.checked_mul(mh)? > MOST || frames > 1024 || !(1..=mh).contains(&parts) {
+    if mw == 0 || mh == 0 || mw.checked_mul(mh)? > MOST || mw * mh * frames.min(1 << 20) > tokens || !(1..=mh).contains(&parts) {
         return None;
     }
-    let tokens = b.get(..delta)?.to_vec();
+    let delta_tokens = b.get(..delta)?.to_vec();
     *b = &b[delta..];
     let lens = (0..parts).map(|_| take(b)).collect::<Option<Vec<_>>>()?;
     let mut src = Vec::new();
@@ -880,14 +887,18 @@ pub fn decode(mut b: &[u8]) -> Option<Clip> {
             let mut c = Dec { lo: 0, hi: u32::MAX, x: 0, src: s.iter(), broken: false };
             (0..4).for_each(|_| c.byte());
             let mut m = Model::new(mw, (i + 1) * mh / parts - i * mh / parts);
+            m.left = tokens + 1;
             (0..frames).map(|k| m.frame(&mut c, None, k == 0)).collect()
         })
         .collect::<Option<_>>()?;
+    if strips.iter().flatten().flatten().flatten().flatten().any(|v| v.abs() >= BIG) {
+        return None;
+    }
     let mut all: Vec<Lists> = (0..frames).map(|_| Lists::default()).collect();
     for s in strips {
         for (a, f) in all.iter_mut().zip(s) {
             a.iter_mut().zip(f).for_each(|(a, l)| a.extend(l));
         }
     }
-    Some(Clip { n: n as i64, delta: tokens, frames: all })
+    Some(Clip { n: n as i64, delta: delta_tokens, frames: all })
 }

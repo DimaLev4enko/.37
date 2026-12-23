@@ -457,6 +457,16 @@ fn bad<T>(s: &str) -> Result<T, EvalError> {
 
 impl Segment {
     pub fn read(part: &[u8]) -> Result<Segment, EvalError> {
+        if let Some(c) = pack::unpack_clip(part) {
+            let delta = crate::tokens::eval_item(&c.delta)?;
+            if !(1..=LONG as i64).contains(&c.n) || c.frames.len() != c.n as usize || !(1e-3..1e3).contains(&delta) {
+                return bad("шматок відео не за правилами");
+            }
+            return Ok(Segment { n: c.frames.len(), delta, frames: c.frames });
+        }
+        if part.first().is_some_and(|b| b & 2 != 0) {
+            return bad("шматок зіпсований");
+        }
         let mut c = Cursor::new(part)?;
         let c = &mut c;
         c.expect(Word::Open)?;
