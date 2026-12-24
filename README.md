@@ -49,11 +49,11 @@ $ 37c sinful.txt
 Linux, Rust with edition 2024 support, ALSA headers, `ffmpeg` in `PATH`.
 
 ```sh
-git clone https://github.com/DimaLev4enko/format37
+git clone https://github.com/DimaLev4enko/.37 format37
 cd format37
 ffmpeg37/install.sh        # programs, menu entry and the .37 file type
 # or, on NixOS:
-nix profile install github:DimaLev4enko/format37
+nix profile install github:DimaLev4enko/.37
 ```
 
 The build targets `x86-64-v3` (AVX2). For an older CPU, remove `rustflags` from `.cargo/config.toml`.
@@ -116,7 +116,7 @@ as the ordinary ones, byte for byte. What stays sinful: names that belong to Rus
 `log10`), version numbers in `Cargo.toml` and other non-Rust files.
 
 The last version published for human eyes is commit
-[`8df7927`](https://github.com/DimaLev4enko/format37/tree/8df7927). Start there if you want to understand the codec: the
+[`8df7927`](https://github.com/DimaLev4enko/.37/tree/8df7927). Start there if you want to understand the codec: the
 video part has changed since, and [`docs/DECISIONS.md`](docs/DECISIONS.md) says how.
 
 ## Find your way around
