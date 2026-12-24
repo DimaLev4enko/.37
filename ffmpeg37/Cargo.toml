@@ -11,10 +11,14 @@ f37 = { path = "../f37" }
 f37-macro = { path = "../f37-macro" }
 cpal = "0.16"
 crossterm = "0.28"
-eframe = { version = "0.31", default-features = false, features = ["glow", "wayland", "x11"] }
+eframe = { version = "0.37", default-features = false, features = ["glow", "wayland", "wgpu", "x11"] }
 ratatui = "0.29"
 rfd = "0.15"
 # перетягування файлів у Wayland: winit його не вміє
 raw-window-handle = "0.6"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
+# та сама версія, що в eframe: Vulkan для сита й показу відео; naga перекладає той самий шейдер для OpenGL
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan"] }
+naga = { version = "30", features = ["wgsl-in", "glsl-out"] }
+pollster = "0.4"

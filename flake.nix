@@ -6,7 +6,7 @@
     let
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
       # Це вікно відкриває під час роботи, у самій програмі їх не видно.
-      libs = with pkgs; [ wayland libxkbcommon libGL libx11 libxcursor libxi libxrandr libxcb ];
+      libs = with pkgs; [ wayland libxkbcommon libGL vulkan-loader libx11 libxcursor libxi libxrandr libxcb ];
     in {
       packages.x86_64-linux.default = pkgs.rustPlatform.buildRustPackage {
         pname = "ffmpeg37";

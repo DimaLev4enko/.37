@@ -83,6 +83,12 @@ video is 18-38% smaller than FFV1 (3 clips); sound is 1.5-13% smaller than `flac
 Fast video, 1080p: 18-20 frames per second against 5-8 for the default. At equal VMAF it is 25% larger than our default and
 41% smaller than x264 `veryfast`, which is still about three times faster.
 
+## The graphics card helps
+
+Playback uses Vulkan, or OpenGL 3.3 on older cards, or just the processor. On an RTX 5070 with a Ryzen 5 2600X, Vulkan halves the
+processor time per 1080p frame on typical clips and saves only 14% on a very noisy one, because unpacking cannot move to the card.
+Tested on that one card only. Encoding and lossless video still run on the processor. Force a choice with `--vidiakha vulkan|opengl|ni`.
+
 ## How good is it, honestly
 
 Video size at equal VMAF (BD-rate, minus means `.37` is smaller, plus means it is larger). The first column is 13 clips, some of

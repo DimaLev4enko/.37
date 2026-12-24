@@ -27,6 +27,7 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs`, video v2 and v3, `audio/mu
 | `f37/src/image/clear.rs` | transparency of an ordinary photo: lossy colour plus an exact alpha plane |
 | `f37/src/exact/` | codec 219, lossless pictures and video. `clip.rs` pixels, formula and bytes; `still.rs`, `film.rs` files; `band.rs` neighbours; `strip.rs` prediction, shared by writer and reader; `fast.rs` + `rans.rs` video entropy coder; `deep.rs` + `bits.rs` + `wide.rs` slower and denser one for pictures; `fit.rs`, `write.rs` choose the rules; `show.rs` to the screen |
 | `f37/src/flow.rs` | video codec v3 (146): block tree 64..4, frame order, motion, transforms, quantisation, both writer and reader |
+| `ffmpeg37/src/vidiakha.rs`, `vidiakha/` | playback on the graphics card: Vulkan (sieve + display), OpenGL (display only), shared WGSL; the sieve must match the processor bit for bit |
 | `f37/src/flow/fast.rs` | the fast writer (`--rezhym shvydko`) for the same codec 146 and photos 110: motion search on the originals first, then one decision per block |
 | `f37/src/flow/v2.rs`, `flowpack/v2.rs` | the previous video codec (110), read only: files people already have |
 | `f37/src/sieve.rs` | the last filter over a finished frame, its coefficients are stored in the file (like ALF in VVC) |
