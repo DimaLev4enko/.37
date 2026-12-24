@@ -19,7 +19,7 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs`, video v2 and v3, `audio/mu
 | `f37/src/parse.rs`, `sins.rs` | text -> tree; search for forbidden numbers |
 | `f37/src/eval.rs` | evaluates a tree |
 | `f37/src/pack.rs` | lossless compressor for tokens: dictionary + context mixing + arithmetic coding |
-| `f37/src/audio/` | sound: sines + noise, tracks, channels. Codec choice: `ffmpeg37 --sound muzyka` (default), `holos`, `synusy` |
+| `f37/src/audio/` | sound: sines + noise, tracks, channels. Codec choice: `ff37 --sound muzyka` (default), `holos`, `synusy` |
 | `f37/src/audio/music/` | codec 73 "muzyka": MDCT blocks. `model.rs` turns lists into bits (writer and reader are one function), `enc.rs` decides, `psy.rs` masking, `net.rs` mixer and arithmetic coder. `Encoder::quick` (`--rezhym shvydko`, codec 147, formula `quick(...)`): same lists, lighter integer mixer `Swift`, fewer block-size trials |
 | `f37/src/audio/exact/` | codec 219 "pcm", sample-exact sound (`--rezhym bez-vtrat`): 8-32 bit integers and f32, up to 8 channels. `core.rs` runs one loop for writer and reader: `ols.rs` (least squares) + `lms.rs` (long sign-LMS) + `mix.rs`, residual coded by `model.rs` and `range.rs`. Integers only: any float in the prediction would break other machines. `source.rs` reads files in their native format |
 | `f37/src/audio/holos/` | codec 110 "holos", speech at 4-32 kbit/s: MDCT blocks + band levels + noise. `model.rs` turns lists into bits (writer and reader are one function), `enc.rs` decides, `net.rs` mixer and arithmetic coder. No system `exp`/`ln`/`sin` in what the probabilities depend on |
@@ -27,7 +27,7 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs`, video v2 and v3, `audio/mu
 | `f37/src/image/clear.rs` | transparency of an ordinary photo: lossy colour plus an exact alpha plane |
 | `f37/src/exact/` | codec 219, lossless pictures and video. `clip.rs` pixels, formula and bytes; `still.rs`, `film.rs` files; `band.rs` neighbours; `strip.rs` prediction, shared by writer and reader; `fast.rs` + `rans.rs` video entropy coder; `deep.rs` + `bits.rs` + `wide.rs` slower and denser one for pictures; `fit.rs`, `write.rs` choose the rules; `show.rs` to the screen |
 | `f37/src/flow.rs` | video codec v3 (146): block tree 64..4, frame order, motion, transforms, quantisation, both writer and reader |
-| `ffmpeg37/src/vidiakha.rs`, `vidiakha/` | playback on the graphics card: Vulkan (sieve + display), OpenGL (display only), shared WGSL; the sieve must match the processor bit for bit |
+| `ff37/src/vidiakha.rs`, `vidiakha/` | playback on the graphics card: Vulkan (sieve + display), OpenGL (display only), shared WGSL; the sieve must match the processor bit for bit |
 | `f37/src/flow/fast.rs` | the fast writer (`--rezhym shvydko`) for the same codec 146 and photos 110: motion search on the originals first, then one decision per block |
 | `f37/src/flow/v2.rs`, `flowpack/v2.rs` | the previous video codec (110), read only: files people already have |
 | `f37/src/sieve.rs` | the last filter over a finished frame, its coefficients are stored in the file (like ALF in VVC) |
@@ -37,7 +37,7 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs`, video v2 and v3, `audio/mu
 | `f37/src/bin/` | `37enc`, `37dec`, `37show`, `37spec`, `37poster`, `37c` |
 | `f37-macro/` | `f37!(...)`: a Rust expression that fails to compile with other numbers |
 | `bless/` | `37bless`: ordinary Rust in, Rust with only 37 and 73 out; the macro `святе!` in `f37-macro` evaluates it |
-| `ffmpeg37/` | the application: `gui.rs`, `tui.rs`, `player.rs`, `media.rs`, `dnd.rs` (Wayland drag and drop) |
+| `ff37/` | the application: `gui.rs`, `tui.rs`, `player.rs`, `media.rs`, `dnd.rs` (Wayland drag and drop) |
 
 ## Rules worth knowing
 
@@ -58,9 +58,9 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs`, video v2 and v3, `audio/mu
 - `exact/`: the reader uses integers only, and `wide.rs` has an AVX2 and a plain version that must give equal numbers (test
   `both_ways_agree`). Floats are allowed only in the writer (`fit.rs`) and on the way to the screen. Any change in
   `band.rs`, `strip.rs`, `deep.rs`, `bits.rs`, `fast.rs` changes the format: raise `FORMAT` in `clip.rs`.
-- `ffmpeg37/src/exact.rs` lists the pixel formats that are read as they are. An unknown one must be an error, never a
+- `ff37/src/exact.rs` lists the pixel formats that are read as they are. An unknown one must be an error, never a
   silent conversion.
-- ffmpeg37 converts only *to* `.37`. This is a decision, not a missing feature.
+- ff37 converts only *to* `.37`. This is a decision, not a missing feature.
 - Record decisions and measurements in `docs/DECISIONS.md`.
 
 ## Commands

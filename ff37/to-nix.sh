@@ -1,6 +1,6 @@
 #!/bin/sh
 # Збирає пакет для NixOS тут, на ПК (контейнер nixos/nix), і ставить готове на ноут.
-#   ffmpeg37/to-nix.sh користувач@ноут
+#   ff37/to-nix.sh користувач@ноут
 set -e
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
@@ -15,5 +15,5 @@ max-jobs = 1"
 P=$(cat "$T/out/path")
 # Решта залежностей - ті самі, що вже стоять на ноуті; чого бракує, візьме з кешу nixpkgs.
 ssh "$1" 'nix-store --import' < "$T/out/pkg"
-ssh "$1" "nix profile remove format37 ffmpeg37 2>/dev/null; nix profile add '$P'"
+ssh "$1" "nix profile remove format37 ffmpeg37 ff37 2>/dev/null; nix profile add '$P'"
 echo "На ноуті: $P"

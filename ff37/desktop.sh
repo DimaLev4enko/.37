@@ -13,10 +13,10 @@ cat > "$D/mime/packages/x-37.xml" <<'X'
   </mime-type>
 </mime-info>
 X
-cat > "$D/applications/ffmpeg37.desktop" <<X
+cat > "$D/applications/ff37.desktop" <<X
 [Desktop Entry]
 Type=Application
-Name=ffmpeg37
+Name=ff37
 Comment=Відкриває відео, фото і звук та робить із них .37
 Exec=$2 %f
 Icon=applications-multimedia

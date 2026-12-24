@@ -255,7 +255,7 @@ impl App {
         let _37_73_37_73_37 = List::new(_37_73_37_73_73_73_73).block(block(format!(" {_73_37_73_73_73} "))).highlight_style(Style::new().bg(_37_73_73_37_73_37_73_37).fg(Color::Black));
         _37_73_37_37.render_stateful_widget(_37_73_37_73_37, _37_37_37_37_37_37_37_73[#(37 - 37)], &mut self._37_73_37_73_37);
 
-        let title = self.open.as_ref().map_or(" ffmpeg37 ".into(), |_73_37_73| {
+        let title = self.open.as_ref().map_or(" ff37 ".into(), |_73_37_73| {
             format!(" {} - {} ", _73_37_73.path.file_name().unwrap_or_default().to_string_lossy(), _73_37_73._37_73_37_73_73._73_37_73_37_37_37())
         });
         let _73 = block(title);

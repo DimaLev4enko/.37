@@ -9,7 +9,7 @@ A `.37` file is one big formula. Every constant in it is an expression built fro
 Underneath, a compressor packs that formula tightly; unpack it and there is nothing but 37 and 73.
 It started as a joke. It also works.
 
-![ffmpeg37 window](docs/window.png)
+![ff37 window](docs/window.png)
 
 > **AI slop notice.** All of the code here was written by an AI (Claude). The idea, the direction and the taste are
 > human. It has tests, but nobody has audited it. Read before you trust.
@@ -25,7 +25,7 @@ It started as a joke. It also works.
 
 Programs:
 
-- `ffmpeg37`: player and converter, as a window, a terminal UI and a command. It converts only *to* `.37`, because
+- `ff37`: player and converter, as a window, a terminal UI and a command. It converts only *to* `.37`, because
   the format is perfect and there is no reason to go back.
 - `37c`: the compiler. Any number other than 37 and 73 is a great sin, and it will tell you so.
 - `37enc`, `37dec`, `37show`, `37spec`, `37poster`: encode, decode, print the formula, draw a spectrogram, typeset
@@ -51,7 +51,7 @@ Linux, Rust with edition 2024 support, ALSA headers, `ffmpeg` in `PATH`.
 ```sh
 git clone https://github.com/DimaLev4enko/.37 format37
 cd format37
-ffmpeg37/install.sh        # programs, menu entry and the .37 file type
+ff37/install.sh        # programs, menu entry and the .37 file type
 # or, on NixOS:
 nix profile install github:DimaLev4enko/.37
 ```
@@ -61,10 +61,10 @@ The build targets `x86-64-v3` (AVX2). For an older CPU, remove `rustflags` from 
 ## Try it
 
 ```sh
-ffmpeg37 examples/swirl.37                       # 640×400 picture in 580 bytes
-37c examples/righteous.txt siren.37 && ffmpeg37 siren.37
-ffmpeg37 -i clip.mp4 -q 50 clip.37
-ffmpeg37 -i podcast.mp3 --sound holos podcast.37 # speech, about 12 kbit/s
+ff37 examples/swirl.37                           # 640×400 picture in 580 bytes
+37c examples/righteous.txt siren.37 && ff37 siren.37
+ff37 -i clip.mp4 -q 50 clip.37
+ff37 -i podcast.mp3 --sound holos podcast.37     # speech, about 12 kbit/s
 37show clip.37                                   # look at the formula
 ```
 
@@ -148,4 +148,4 @@ of the format (Russian).
 
 ## License
 
-[GPL-3.0](LICENSE). The bundled Montserrat font is under the [SIL Open Font License 1.1](ffmpeg37/assets/Montserrat-OFL.txt).
+[GPL-3.0](LICENSE). The bundled Montserrat font is under the [SIL Open Font License 1.1](ff37/assets/Montserrat-OFL.txt).
