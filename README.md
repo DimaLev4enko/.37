@@ -68,6 +68,21 @@ ffmpeg37 -i podcast.mp3 --sound holos podcast.37 # speech, about 12 kbit/s
 37show clip.37                                   # look at the formula
 ```
 
+## Three modes
+
+| `--rezhym` | What you get |
+|---|---|
+| `bez-vtrat` | lossless: every pixel and sample back bit for bit, with transparency, up to 16 bits per channel, 32-bit sound |
+| `zvychaino` | the default, described below |
+| `shvydko` | written 2.5 to 4 times faster, somewhat larger at equal quality |
+
+Lossless, on files never used for tuning: pictures are 33-67% smaller than the PNGs they came from and beat JPEG XL (`-e 7`) on 7 of 10;
+video is 18-38% smaller than FFV1 (3 clips); sound is 1.5-13% smaller than `flac -8` (6 clips), and slower to read than FLAC.
+1080p lossless video plays at 20-23 frames per second on a Ryzen 5 2600X, which is not quite enough.
+
+Fast video, 1080p: 18-20 frames per second against 5-8 for the default. At equal VMAF it is 25% larger than our default and
+41% smaller than x264 `veryfast`, which is still about three times faster.
+
 ## How good is it, honestly
 
 Video size at equal VMAF (BD-rate, minus means `.37` is smaller, plus means it is larger). The first column is 13 clips, some of
@@ -97,7 +112,7 @@ some clips Opus wins.
   The optional `--patches` mode stores a photo like a video frame instead of waves over the whole picture: about 66%
   smaller than JPEG at equal PSNR, on only 3 test pictures.
 - **Speech** below about 6 kbit/s probably sounds hoarse, and its stereo is only approximate.
-- **Encoding 1080p** is slow: under 3 frames per second on a Ryzen 5 2600X.
+- **Encoding 1080p** is slow: 5 to 8 frames per second on a Ryzen 5 2600X.
 - **No stability promise.** Video files made before the morning of 23 December 2026 already do not open.
 
 ## The source code obeys the law too
