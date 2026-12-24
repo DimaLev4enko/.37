@@ -83,6 +83,12 @@ video is 18-38% smaller than FFV1 (3 clips); sound is 1.5-13% smaller than `flac
 Fast video, 1080p: 18-20 frames per second against 5-8 for the default. At equal VMAF it is 25% larger than our default and
 41% smaller than x264 `veryfast`, which is still about three times faster.
 
+## Archives
+
+`ff37 arkhiv FOLDER` puts any files into one `.37`, byte for byte; `ff37 rozpakuvaty FOLDER.37` takes them out. The compressor is our own.
+On source code, programs and documentation it came out 4-12% smaller than `tar.xz -9e`, but it is slow both ways: about 3 MB/s on a Ryzen 5
+2600X. `--rezhym shvydko` is about 10-20 times faster and 11-32% bigger.
+
 ## The graphics card helps
 
 Playback uses Vulkan, or OpenGL 3.3 on older cards, or just the processor. On an RTX 5070 with a Ryzen 5 2600X, Vulkan halves the

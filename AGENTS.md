@@ -34,6 +34,7 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs`, video v2 and v3, `audio/mu
 | `f37/src/grain.rs` | film grain: only its strength is stored, the player makes new noise |
 | `f37/src/flowpack.rs` | compressor for the lists that `flow.rs` produces; knows what each number means |
 | `f37/src/video.rs` | video container; also the reader for the old v0 codec |
+| `f37/src/archive/` | kind 141, any files and folders byte for byte: `mod.rs` walking, blocks, index, extraction; `model.rs` the context-mixing compressor (writer and reader share `Mind`, integers only; any change there changes the format) |
 | `f37/src/bin/` | `37enc`, `37dec`, `37show`, `37spec`, `37poster`, `37c` |
 | `f37-macro/` | `f37!(...)`: a Rust expression that fails to compile with other numbers |
 | `bless/` | `37bless`: ordinary Rust in, Rust with only 37 and 73 out; the macro `святе!` in `f37-macro` evaluates it |
@@ -60,7 +61,8 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs`, video v2 and v3, `audio/mu
   `band.rs`, `strip.rs`, `deep.rs`, `bits.rs`, `fast.rs` changes the format: raise `FORMAT` in `clip.rs`.
 - `ff37/src/exact.rs` lists the pixel formats that are read as they are. An unknown one must be an error, never a
   silent conversion.
-- ff37 converts only *to* `.37`. This is a decision, not a missing feature.
+- ff37 converts only *to* `.37`. This is a decision, not a missing feature. Archives are the one exception: they unpack.
+- Archive names are untrusted: no `/`, no `..`, links are created last, existing files are never overwritten (test `nothing_escapes`).
 - Record decisions and measurements in `docs/DECISIONS.md`.
 
 ## Commands
