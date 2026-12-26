@@ -34,7 +34,9 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs`, video v2 and v3, `audio/mu
 | `f37/src/grain.rs` | film grain: only its strength is stored, the player makes new noise |
 | `f37/src/flowpack.rs` | compressor for the lists that `flow.rs` produces; knows what each number means |
 | `f37/src/video.rs` | video container; also the reader for the old v0 codec |
-| `f37/src/archive/` | kind 141, any files and folders byte for byte: `mod.rs` walking, blocks, index, extraction; `model.rs` the context-mixing compressor (writer and reader share `Mind`, integers only; any change there changes the format) |
+| `f37/src/archive/` | kind 141, any files and folders byte for byte: `mod.rs` walking, blocks, index, extraction; `team.rs` parallel blocks under a fixed memory budget (`hold` + `rent`); `model.rs` the context-mixing compressor (writer and reader share `Mind`, integers only; any change there changes the format). Ready files are opened, block method 5: `open.rs` finds JPEG and deflate (PNG, ZIP, gz, PDF) inside a block and nests them, `jpeg.rs` Huffman <-> coefficients, `coefs.rs` their model, `deflate.rs` replays zlib's own parsing and stores only the differences, `png.rs` pixels to `exact/` |
+| `f37/src/solid/` | kind 111, triangle meshes. `import/` reads STL, OBJ, PLY, glTF; `prep.rs` turns floats into integers, welds and cuts into pieces; `walk.rs` connectivity, `place.rs` positions (after all connectivity, except in lossless mode, where they go together), `layers.rs` normals, texture coordinates, colours (writer and reader are one function in both); `net.rs` mixer; `file.rs` index, materials, textures (each a whole `.37` picture); `draw.rs` the scene, the camera and the software renderer |
+| `ff37/src/tilo.rs`, `tilo/` | the 3D viewer: Vulkan, OpenGL, or `draw.rs`. One WGSL shader; its lighting repeats `light` in `draw.rs`, change both |
 | `f37/src/bin/` | `37enc`, `37dec`, `37show`, `37spec`, `37poster`, `37c` |
 | `f37-macro/` | `f37!(...)`: a Rust expression that fails to compile with other numbers |
 | `bless/` | `37bless`: ordinary Rust in, Rust with only 37 and 73 out; the macro `святе!` in `f37-macro` evaluates it |
@@ -46,7 +48,10 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs`, video v2 and v3, `audio/mu
   `reader_sees_what_writer_saw` guards this.
 - If you change the lists in `flow.rs`, change `flowpack.rs` too. Otherwise segments silently fall back to the
   generic `pack` (larger, still correct).
-- Damaged files must give an error or a wrong picture, never a panic.
+- Damaged files must give an error or a wrong picture, never a panic. The test `psuvannia` breaks small samples of every kind
+  (`f37/tests/zrazky/`, add one for a new kind) and feeds files that promise terabytes; the example `psuvannia` runs longer.
+- A size that the writer accepts must be the size the reader opens: ask `video::check_size` in both.
+- Give paths to ffmpeg only through `f37::io::input` (`file:...` after `-i`): names may start with `-` or hold `:`.
 - Grain is added after decoding and never touches reference frames. Turn it off when you measure PSNR.
 - In `audio/music/` everything the reader needs to get the same probabilities (`net.rs`, `model.rs`, band edges, steps) uses
   only + - · / and square root on floats. No `exp`, `ln`, `sin`, `mul_add` there: they differ between machines.
@@ -63,6 +68,15 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs`, video v2 and v3, `audio/mu
   silent conversion.
 - ff37 converts only *to* `.37`. This is a decision, not a missing feature. Archives are the one exception: they unpack.
 - Archive names are untrusted: no `/`, no `..`, links are created last, existing files are never overwritten (test `nothing_escapes`).
+- `solid/`: everything that reaches `Net` is integer. Any change in `net.rs`, `space.rs`, `walk.rs`, `place.rs`, `layers.rs` changes the format: raise
+  `CODEC_MODEL`. Floats are allowed in the writer's choices (`fold`, which weights) and after decoding.
+- The tests `card_draws_like_processor` and `opengl_draws_like_processor` compare the card with `draw.rs`; `F37_MODEL=file` tries your own
+  model, `F37_OUT=folder` keeps the pictures. No card, no check.
+- `archive/open.rs`: the writer rebuilds every opened block and compares it with the original; on any doubt the block stays closed. Any change in
+  `coefs.rs`, in the guessing part of `deflate.rs` (`Seer`, `tree`, `Fixes`) or in `exact/` changes the format of method 5. Check files with
+  `cargo run --release -p f37 --example open -- files...`.
+- Big tables in `archive/` are taken only through `team::rent`, one permit at a time (two at once can deadlock).
+- An archive with opened blocks has codec 73, not 37: released programs then say that it is newer. Keep 37 when there are none.
 - Record decisions and measurements in `docs/DECISIONS.md`.
 
 ## Commands
@@ -72,4 +86,6 @@ cargo build --release
 cargo test --release
 cargo run --release -p f37 --example speed -- clip.mp4 854 480 24 370   # size, PSNR, speed; last number is the step
 cargo run --release -p f37 --example cmp -- clip.37 clip.mp4            # compare a file with its source
+cargo run --release -p f37 --example solid -- model.glb                # a 3D model in all three modes: size, time, error
+cargo run --release -p f37 --example solid -- --zvir model.glb model.37   # lossless bit for bit? otherwise how far; --zsuv: the size at a given error
 ```

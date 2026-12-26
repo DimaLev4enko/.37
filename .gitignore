@@ -7,4 +7,6 @@ demo/
 /result
 !examples/*.37
 !f37/tests/*.37
+!f37/tests/zrazky/*.37
 !docs/*.png
+!f37/tests/hotovi/*.png

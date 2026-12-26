@@ -1126,6 +1126,7 @@ dependencies = [
  "eframe",
  "f37",
  "f37-macro",
+ "glutin",
  "naga",
  "pollster 0.4.0",
  "ratatui",

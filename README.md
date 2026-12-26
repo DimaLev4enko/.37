@@ -89,6 +89,16 @@ Fast video, 1080p: 18-20 frames per second against 5-8 for the default. At equal
 On source code, programs and documentation it came out 4-12% smaller than `tar.xz -9e`, but it is slow both ways: about 3 MB/s on a Ryzen 5
 2600X. `--rezhym shvydko` is about 10-20 times faster and 11-32% bigger.
 
+JPEG, PNG, ZIP, docx, gz and PDF files are opened, their contents are compressed our way, and the same bytes come back: 79 MB of such files
+became 57 MB. This is slow (75 s to write, 49 s to read) and takes up to 1.2 GB of memory; `--rezhym shvydko` skips it. Versions before
+26 December 2026 cannot read such archives and say so.
+
+## 3D models
+
+STL, OBJ with MTL and textures, PLY, glTF and GLB open in the window and convert to `.37`. The mesh codec is our own:
+Lossless mode keeps every coordinate bit and the order of triangles. Not kept, and the program says so: animation and
+skeletons (the model stands in its rest pose), normal and gloss maps, names of parts.
+
 ## The graphics card helps
 
 Playback uses Vulkan, or OpenGL 3.3 on older cards, or just the processor. On an RTX 5070 with a Ryzen 5 2600X, Vulkan halves the
@@ -154,4 +164,4 @@ of the format (Russian).
 
 ## License
 
-[GPL-3.0](LICENSE). The bundled Montserrat font is under the [SIL Open Font License 1.1](ff37/assets/Montserrat-OFL.txt).
+[GPL-3.0](LICENSE). The bundled Montserrat font is under the [SIL Open Font License 1.1](ff37/assets/Montserrat-OFL.txt). The sample models in `f37/tests` were drawn by `model.lua` next to them and carry the same licence as the code.

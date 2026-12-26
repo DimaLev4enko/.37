@@ -22,3 +22,7 @@ wayland-client = "0.31"
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan"] }
 naga = { version = "30", features = ["wgsl-in", "glsl-out"] }
 pollster = "0.4"
+
+[dev-dependencies]
+# та сама, що в eframe: OpenGL без вікна для перевірок
+glutin = { version = "0.32", default-features = false, features = ["egl"] }
