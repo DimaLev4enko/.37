@@ -40,6 +40,8 @@ there. Its video codec is v1: `sieve.rs`, `grain.rs`, video v2 and v3, `audio/mu
 | `f37/src/bin/` | `37enc`, `37dec`, `37show`, `37spec`, `37poster`, `37c` |
 | `f37-macro/` | `f37!(...)`: a Rust expression that fails to compile with other numbers |
 | `bless/` | `37bless`: ordinary Rust in, Rust with only 37 and 73 out; the macro `святе!` in `f37-macro` evaluates it |
+| `f37/src/vector/` | kind 146, drawings and animated stickers. `svg.rs`, `lottie.rs` read sources into `model.rs`; `settle.rs` drops the useless and picks number grids; `code.rs` walks the scene, one function for writer and reader; `mind.rs` compressor (integers only); `draw.rs` + `paint.rs` to pixels; `formula.rs` expressions. `zakvaska.bin` is the compressor's starting state and part of the format: once files exist, never regenerate it under the same codec number |
+| `ff37/src/sticker.rs` | playback of drawings: a looping clock and threads that draw frames ahead at the size of the window |
 | `ff37/` | the application: `gui.rs`, `tui.rs`, `player.rs`, `media.rs`, `dnd.rs` (Wayland drag and drop) |
 
 ## Rules worth knowing

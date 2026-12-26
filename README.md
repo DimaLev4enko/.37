@@ -99,6 +99,13 @@ STL, OBJ with MTL and textures, PLY, glTF and GLB open in the window and convert
 Lossless mode keeps every coordinate bit and the order of triangles. Not kept, and the program says so: animation and
 skeletons (the model stands in its rest pose), normal and gloss maps, names of parts.
 
+## Vector drawings and animated stickers
+
+SVG, SVGZ, Lottie JSON and TGS (Telegram stickers) become curves inside `.37`: a Bezier curve already is a formula of t, and motion is one more
+curve. They stay sharp at any zoom. The normal mode moves points by at most 0.05 pixel on a 512×512 screen; `--rezhym bez-vtrat` keeps the numbers.
+On files that the compressor was not tuned on, SVG took 27-46% of its SVGZ size, TGS stickers 29%.
+What is not supported (SVG filters, embedded pictures and SVG animation; Lottie text, merge paths, 3D and expressions) is named after conversion.
+
 ## The graphics card helps
 
 Playback uses Vulkan, or OpenGL 3.3 on older cards, or just the processor. On an RTX 5070 with a Ryzen 5 2600X, Vulkan halves the
