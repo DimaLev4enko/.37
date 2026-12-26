@@ -86,12 +86,13 @@ Fast video, 1080p: 18-20 frames per second against 5-8 for the default. At equal
 ## Archives
 
 `ff37 arkhiv FOLDER` puts any files into one `.37`, byte for byte; `ff37 rozpakuvaty FOLDER.37` takes them out. The compressor is our own.
-On source code, programs and documentation it came out 4-12% smaller than `tar.xz -9e`, but it is slow both ways: about 3 MB/s on a Ryzen 5
-2600X. `--rezhym shvydko` is about 10-20 times faster and 11-32% bigger.
+On source code, programs and documentation it came out 20-29% smaller than `tar.xz -9e`, but it is slow both ways: 1-2 MB/s on all cores of a
+Ryzen 5 2600X, 0.4 MB/s on a small folder. `--rezhym shvydko` is 17-50 times faster and 33-71% bigger.
 
 JPEG, PNG, ZIP, docx, gz and PDF files are opened, their contents are compressed our way, and the same bytes come back: 79 MB of such files
-became 57 MB. This is slow (75 s to write, 49 s to read) and takes up to 1.2 GB of memory; `--rezhym shvydko` skips it. Versions before
-26 December 2026 cannot read such archives and say so.
+became 56 MB. This is slow (87 s to write, 57 s to read) and takes up to 1.2 GB of memory; `--rezhym shvydko` skips it.
+
+Old archives always open. Dense archives written since 26 December 2026 need a version from that day or later; older ones say so.
 
 ## 3D models
 
